@@ -1,6 +1,14 @@
 package com.example.wifipad.ui.components
 
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.Animatable
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -288,11 +296,28 @@ fun TriggerKey(
     pressed: Boolean,
     haptic: HapticController,
     isDark: Boolean,
-    onPress: (Boolean) -> Unit,
+    onValue: (Float) -> Unit,
     width: Dp = 104.dp,
     height: Dp = 46.dp
 ) {
-    val progress by animateFloatAsState(if (pressed) 1f else 0f, label = "trigger")
+    // 扳机必须是模拟量：按住时 0 → 1 连续推进，松开时快速回落。
+    // 早先直接写 1f / 0f，Xbox 与 Steam 只看到 0 / 255 两档，等于把扳机当按钮用。
+    val pull = remember { Animatable(if (pressed) 1f else 0f) }
+    var held by remember { mutableStateOf(pressed) }
+
+    LaunchedEffect(held) {
+        pull.animateTo(
+            targetValue = if (held) 1f else 0f,
+            animationSpec = tween(
+                durationMillis = if (held) 260 else 120,
+                easing = LinearEasing
+            )
+        )
+    }
+    LaunchedEffect(pull) {
+        snapshotFlow { pull.value }.collect { onValue(it) }
+    }
+
     val scale by animateFloatAsState(if (pressed) 0.94f else 1f, label = "triggerScale")
 
     val fill = if (isDark) Color.White.copy(alpha = 0.07f) else Color.Black.copy(alpha = 0.05f)
@@ -310,14 +335,14 @@ fun TriggerKey(
             .clip(shape)
             .background(fill)
             .border(1.4.dp, border, shape)
-            .pressGesture(haptic, heavy = false, onChange = onPress),
+            .pressGesture(haptic, heavy = false, onChange = { held = it }),
         contentAlignment = Alignment.Center
     ) {
-        // 填充进度（从底部升起）
+        // 填充进度（从底部升起），跟着模拟量走
         Box(
             Modifier
                 .fillMaxWidth()
-                .fillMaxHeight(progress)
+                .fillMaxHeight(pull.value)
                 .align(Alignment.BottomCenter)
                 .background(
                     Brush.verticalGradient(

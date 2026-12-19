@@ -85,12 +85,15 @@ class UdpSender {
                         next = System.nanoTime()
                         continue
                     }
-                    // 先睡到还差 2ms，再用自旋收尾
-                    val sleepMs = (remain - 2_000_000L) / 1_000_000L
+                    // 先睡到还差 0.7ms，再用自旋收尾。
+                    // 自旋窗口从 2ms 收窄到 0.7ms：120Hz 下自旋占比从约 24% 降到约 8%，
+                    // 而 0.7ms 的余量足以吸收 delay() 的毫秒级抖动，节拍精度没有本质变化。
+                    val sleepMs = (remain - 700_000L) / 1_000_000L
                     if (sleepMs > 0) {
                         delay(sleepMs)
                     }
-                    while (System.nanoTime() < next && isActive) {
+                    var guard = 0
+                    while (System.nanoTime() < next && isActive && guard++ < 4000) {
                         Thread.yield()
                     }
                 }

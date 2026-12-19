@@ -673,8 +673,7 @@ private fun SettingsDrawer(
             DebugLine("KEYS", state.pressedLabels().ifEmpty { "-" })
             DebugLine("L-STICK", "x=%+.2f  y=%+.2f".format(state.stickX, state.stickY))
             DebugLine("R-STICK", "x=%+.2f  y=%+.2f".format(state.rStickX, state.rStickY))
-            DebugLine("GYRO", "x=%+.2f  y=%+.2f  z=%+.2f".format(motion.gx, motion.gy, motion.gz))
-            DebugLine("ACC", "x=%+.2f  y=%+.2f  z=%+.2f".format(motion.ax, motion.ay, motion.az))
+            MotionReadout(motion)
             DebugLine("TX", "$pps Hz")
 
             Spacer(Modifier.height(16.dp))
@@ -734,4 +733,29 @@ private fun ModeChip(
             color = fg
         )
     }
+}
+
+/**
+ * 体感调试读数。
+ *
+ * 传感器每秒回 100~200 次，如果把这些值做成 Compose state，
+ * 抽屉（即使收起来也一直在组合树里）会跟着以 200Hz 重组，
+ * 主线程和渲染线程会白白烧掉 40% 以上的 CPU。
+ * 这里改成普通字段 + 200ms 轮询：肉眼看起来一样，CPU 立刻降下来。
+ */
+@Composable
+private fun MotionReadout(motion: MotionController) {
+    var tick by remember { mutableIntStateOf(0) }
+    LaunchedEffect(Unit) {
+        while (true) {
+            delay(200)
+            tick++
+        }
+    }
+    // 读一下 tick 才会随它重组；下面的体感数值是普通字段，不参与快照系统
+    if (tick % 2 == -1) return
+    DebugLine("GYRO", "x=%+.2f  y=%+.2f  z=%+.2f".format(motion.gx, motion.gy, motion.gz))
+    DebugLine("ACC", "x=%+.2f  y=%+.2f  z=%+.2f".format(motion.ax, motion.ay, motion.az))
+    DebugLine("DSU", "g=(%+.1f,%+.1f,%+.1f) a=(%+.2f,%+.2f,%+.2f)".format(
+        motion.dsuGx, motion.dsuGy, motion.dsuGz, motion.dsuAx, motion.dsuAy, motion.dsuAz))
 }

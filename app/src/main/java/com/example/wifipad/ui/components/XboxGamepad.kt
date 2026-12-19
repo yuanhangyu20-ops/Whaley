@@ -147,9 +147,9 @@ fun XboxGamepad(
                 isDark = isDark,
                 width = trigW * box(PadKey.LT).scale,
                 height = trigH * box(PadKey.LT).scale,
-                onPress = { down ->
-                    state.updateLTrigger(if (down) 1f else 0f)
-                    toggle(state, Btn.LT, down)
+                onValue = { v ->
+                    state.updateLTrigger(v)
+                    toggle(state, Btn.LT, v > 0.02f)
                 }
             )
         }
@@ -183,9 +183,9 @@ fun XboxGamepad(
                 isDark = isDark,
                 width = trigW * box(PadKey.RT).scale,
                 height = trigH * box(PadKey.RT).scale,
-                onPress = { down ->
-                    state.updateRTrigger(if (down) 1f else 0f)
-                    toggle(state, Btn.RT, down)
+                onValue = { v ->
+                    state.updateRTrigger(v)
+                    toggle(state, Btn.RT, v > 0.02f)
                 }
             )
         }

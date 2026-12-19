@@ -57,7 +57,7 @@ APP_MAGIC = b"WP"
 APP_VERSION = 3
 
 # 程序版本（GUI 标题与 --version 使用）
-__version__ = "1.5.1"
+__version__ = "1.5.3"
 APP_PACKET_SIZE = APP_PACKET.size
 APP_PACKET_SIZE_V2 = APP_PACKET_V2.size
 
@@ -1452,9 +1452,10 @@ def build_report_x360(s: dict) -> XUSB_REPORT:
 
     rep = XUSB_REPORT()
     rep.wButtons = mask
-    # 扳机只有模拟量：数字位按下时给满
-    lt = 1.0 if (b & B_LT) else s["lt"]
-    rt = 1.0 if (b & B_RT) else s["rt"]
+    # 扳机一律用模拟量：手机端按住时已经输出 0→1 的连续行程，
+    # 这里若再按按键位强行拉满，行程就退化成 0/255 两档。
+    lt = s["lt"]
+    rt = s["rt"]
     rep.bLeftTrigger = int(max(0.0, min(1.0, lt)) * 255)
     rep.bRightTrigger = int(max(0.0, min(1.0, rt)) * 255)
     rep.sThumbLX = stick_x360(s["lx"])
@@ -1880,7 +1881,6 @@ def main() -> int:
         return 1
     state = svc.state
     dsu = svc.dsu
-    discovery = svc.discovery
 
     print("\n" + "-" * 62)
     lan_ips = get_all_lan_ips()
@@ -1897,9 +1897,7 @@ def main() -> int:
 
     print(f"\n  或者：手机端点「自动搜索电脑」即可，无需手输 IP")
 
-    # 自动发现服务
-    discovery = DiscoveryResponder(args.port)
-    discovery.start()
+    # 自动发现服务：BridgeService.start() 里已经起好了，这里只做提示
     print(f"  [发现] 自动搜索服务已启动 (UDP {DISCOVERY_PORT})")
     print("  Yuzu 中把控制器设为「任意控制器」并启用体感（DSU）")
     print("  ABXY: " + ("交叉 A->B B->A X->Y Y->X" if not args.no_swap else "一一对应"))
@@ -1926,7 +1924,7 @@ def main() -> int:
                 keys = ",".join(
                     n for bit, n in BTN_NAMES.items() if s["buttons"] & bit
                 ) or "-"
-                mode = "Switch" if s.get("switch_mode", True) else "Xbox"
+                mode = MODE_NAMES.get(s.get("out_mode"), "Switch")
                 mot = "开" if s.get("motion_enabled", True) else "关"
                 anchor_txt = "—"
                 quat_txt = "—"

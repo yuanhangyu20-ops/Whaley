@@ -20,12 +20,12 @@ VSVersionInfo(
           '040904B0',
           [StringStruct('CompanyName', 'Whaley'),
            StringStruct('FileDescription', 'Whaley-Bridge'),
-           StringStruct('FileVersion', '1.5.1'),
+           StringStruct('FileVersion', '1.5.3'),
            StringStruct('InternalName', 'Whaley-Bridge'),
            StringStruct('LegalCopyright', 'MIT License'),
            StringStruct('OriginalFilename', 'Whaley-Bridge.exe'),
            StringStruct('ProductName', 'Whaley-Bridge'),
-           StringStruct('ProductVersion', '1.5.1')])
+           StringStruct('ProductVersion', '1.5.3')])
       ]),
     VarFileInfo([VarStruct('Translation', [1033, 1200])])
   ]

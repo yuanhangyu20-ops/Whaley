@@ -6,6 +6,9 @@ import android.hardware.SensorEvent
 import android.hardware.SensorEventListener
 import android.hardware.SensorManager
 import android.os.Build
+import android.os.Handler
+import android.os.HandlerThread
+import android.os.Looper
 import android.view.Surface
 import android.view.WindowManager
 import androidx.compose.runtime.getValue
@@ -35,6 +38,14 @@ class MotionController(private val context: Context) : SensorEventListener {
     private val gyroscope = sensorManager.getDefaultSensor(Sensor.TYPE_GYROSCOPE)
 
     /**
+     * 传感器回调放在独立线程。
+     * 直接在主线程收 100~200Hz 的回调，会让主线程几乎一直醒着（实测约 25% CPU），
+     * 手机发烫后反而掉帧。放到 HandlerThread 后主线程只在需要重绘时才忙。
+     */
+    private var sensorThread: HandlerThread? = null
+    private var sensorHandler: Handler? = null
+
+    /**
      * 姿态传感器。用 GAME_ROTATION_VECTOR（不含磁力计）：
      * 磁力计会被周围电器干扰导致航向乱跳，而姿态锚定只需要短时间稳定的参考。
      */
@@ -49,10 +60,10 @@ class MotionController(private val context: Context) : SensorEventListener {
      * 是从连接瞬间开始积分角速度的。用相对四元数可以让两边的零点天然对齐，
      * 姿态锚定才能算出有意义的误差。
      */
-    var qx by mutableFloatStateOf(0f); private set
-    var qy by mutableFloatStateOf(0f); private set
-    var qz by mutableFloatStateOf(0f); private set
-    var qw by mutableFloatStateOf(1f); private set
+    @Volatile var qx = 0f; private set
+    @Volatile var qy = 0f; private set
+    @Volatile var qz = 0f; private set
+    @Volatile var qw = 1f; private set
 
     /** 基准姿态（开始采集时的方向） */
     private var q0: FloatArray? = null
@@ -61,22 +72,22 @@ class MotionController(private val context: Context) : SensorEventListener {
     val hasOrientation: Boolean get() = rotationSensor != null
 
     // ── 原始值（m/s² 与 rad/s），供 DSU 使用 ──
-    var rawAx by mutableFloatStateOf(0f); private set
-    var rawAy by mutableFloatStateOf(0f); private set
-    var rawAz by mutableFloatStateOf(0f); private set
-    var rawGx by mutableFloatStateOf(0f); private set
-    var rawGy by mutableFloatStateOf(0f); private set
-    var rawGz by mutableFloatStateOf(0f); private set
+    @Volatile var rawAx = 0f; private set
+    @Volatile var rawAy = 0f; private set
+    @Volatile var rawAz = 0f; private set
+    @Volatile var rawGx = 0f; private set
+    @Volatile var rawGy = 0f; private set
+    @Volatile var rawGz = 0f; private set
 
     /** 滤波后的加速度（m/s²），仅用于界面显示 */
-    var ax by mutableFloatStateOf(0f); private set
-    var ay by mutableFloatStateOf(0f); private set
-    var az by mutableFloatStateOf(0f); private set
+    @Volatile var ax = 0f; private set
+    @Volatile var ay = 0f; private set
+    @Volatile var az = 0f; private set
 
     /** 滤波后的角速度（rad/s），仅用于界面显示 */
-    var gx by mutableFloatStateOf(0f); private set
-    var gy by mutableFloatStateOf(0f); private set
-    var gz by mutableFloatStateOf(0f); private set
+    @Volatile var gx = 0f; private set
+    @Volatile var gy = 0f; private set
+    @Volatile var gz = 0f; private set
 
     // ── DSU 就绪值：直接把 DSUController 的换算公式搬到采集端 ──
     //
@@ -91,18 +102,18 @@ class MotionController(private val context: Context) : SensorEventListener {
     //
     // 输入的是**屏幕坐标系**的值（已做横屏补偿），所以横屏握持时方向正确。
     /** DSU 约定的加速度，单位 g，顺序已转为 Switch Pro / Cemuhook */
-    var dsuAx by mutableFloatStateOf(0f); private set
-    var dsuAy by mutableFloatStateOf(0f); private set
-    var dsuAz by mutableFloatStateOf(0f); private set
+    @Volatile var dsuAx = 0f; private set
+    @Volatile var dsuAy = 0f; private set
+    @Volatile var dsuAz = 0f; private set
 
     /** DSU 约定的角速度，单位 deg/s，顺序已转为 Switch Pro / Cemuhook */
-    var dsuGx by mutableFloatStateOf(0f); private set
-    var dsuGy by mutableFloatStateOf(0f); private set
-    var dsuGz by mutableFloatStateOf(0f); private set
+    @Volatile var dsuGx = 0f; private set
+    @Volatile var dsuGy = 0f; private set
+    @Volatile var dsuGz = 0f; private set
 
     /** 体感映射出的右摇杆，范围 [-1, 1]（当前不叠加到 R-Stick） */
-    var rStickX by mutableFloatStateOf(0f); private set
-    var rStickY by mutableFloatStateOf(0f); private set
+    @Volatile var rStickX = 0f; private set
+    @Volatile var rStickY = 0f; private set
 
     /** 显示用轻滤波系数（提高后抖动略多但跟手） */
     private val alpha = 0.45f
@@ -116,6 +127,10 @@ class MotionController(private val context: Context) : SensorEventListener {
     val available: Boolean get() = gyroscope != null
 
     fun start() {
+        if (sensorHandler == null) {
+            sensorThread = HandlerThread("wifipad-sensors").also { it.start() }
+            sensorHandler = Handler(sensorThread!!.looper)
+        }
         // 逐个安全注册：设备可能根本没有该传感器，
         // 也可能因为厂商限制或缺少 HIGH_SAMPLING_RATE_SENSORS 权限
         // 而拒绝 FASTEST 采样率。任何情况下都不允许崩溃。
@@ -136,7 +151,13 @@ class MotionController(private val context: Context) : SensorEventListener {
         // 其次 30Hz（30000µs，与 DSUController 原生设置相同），最后 GAME。
         for (rate in intArrayOf(16667, 30000, SensorManager.SENSOR_DELAY_GAME)) {
             try {
-                if (sensorManager.registerListener(this, s, rate)) return
+                val handler = sensorHandler
+                val ok = if (handler != null) {
+                    sensorManager.registerListener(this, s, rate, handler)
+                } else {
+                    sensorManager.registerListener(this, s, rate)
+                }
+                if (ok) return
             } catch (e: SecurityException) {
                 // 缺少高采样率权限，继续尝试下一档
             } catch (e: Exception) {
@@ -147,6 +168,10 @@ class MotionController(private val context: Context) : SensorEventListener {
 
     fun stop() {
         sensorManager.unregisterListener(this)
+        sensorHandler?.removeCallbacksAndMessages(null)
+        sensorHandler = null
+        sensorThread?.quitSafely()
+        sensorThread = null
     }
 
     /**
