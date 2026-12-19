@@ -48,32 +48,59 @@ data class KeyBox(
 object GamepadLayout {
 
     private const val PREFS = "wifipad_layout"
-    private const val SP_KEY = "layout_v1"
+    private const val SP_KEY = "layout_v2"
     const val MIN_SCALE = 0.6f
     const val MAX_SCALE = 1.8f
     const val MAX_ROT = 60f
 
-    /** 横向握持下的默认布局（左右对称，贴近 Xbox 无线手柄） */
+    // ── 设计坐标系（手柄画布）──────────────────────────────
+    // 所有默认位置与尺寸都写在这套坐标里，渲染时按**统一比例**缩放到屏幕并居中。
+    const val DESIGN_W = 2100f
+    const val DESIGN_H = 900f
+
+    // 各按键在设计坐标里的基准尺寸
+    const val SZ_FACE = 136f          // ABXY
+    const val SZ_STICK = 320f         // 左右摇杆
+    const val SZ_DPAD = 306f          // 十字键
+    const val SZ_TRIG_W = 260f        // LT / RT
+    const val SZ_TRIG_H = 116f
+    const val SZ_SHOULDER_W = 307f    // LB / RB
+    const val SZ_SHOULDER_H = 109f
+    const val SZ_SYS_W = 128f         // VIEW / MENU
+    const val SZ_SYS_H = 90f
+    const val SZ_GUIDE = 146f         // 中央 Xbox 球标
+
+    /**
+     * 横向握持下的默认布局（左右对称，贴近 Xbox 无线手柄）。
+     *
+     * 数值是「设计坐标 / DESIGN_W、DESIGN_H」后的比例，因此换机器时
+     * 只需按统一比例缩放，ABXY 菱形不会被拉扁，摇杆环也不会顶出屏幕。
+     */
     val default: Map<PadKey, KeyBox> = mapOf(
-        PadKey.LT to KeyBox(0.060f, 0.110f),
-        PadKey.LB to KeyBox(0.196f, 0.078f),
-        PadKey.RB to KeyBox(0.804f, 0.078f),
-        PadKey.RT to KeyBox(0.940f, 0.110f),
+        // 顶部：LT / LB …… RB / RT
+        PadKey.LT to KeyBox(150f / DESIGN_W, 66f / DESIGN_H),
+        PadKey.LB to KeyBox(452f / DESIGN_W, 66f / DESIGN_H),
+        PadKey.RB to KeyBox(1648f / DESIGN_W, 66f / DESIGN_H),
+        PadKey.RT to KeyBox(1950f / DESIGN_W, 66f / DESIGN_H),
 
-        PadKey.LSTICK to KeyBox(0.135f, 0.415f),
-        PadKey.DPAD to KeyBox(0.150f, 0.795f),
+        // 左下：摇杆 + 十字
+        PadKey.LSTICK to KeyBox(215f / DESIGN_W, 405f / DESIGN_H),
+        PadKey.DPAD to KeyBox(258f / DESIGN_W, 742f / DESIGN_H),
 
-        PadKey.Y to KeyBox(0.835f, 0.335f),
-        PadKey.X to KeyBox(0.745f, 0.450f),
-        PadKey.B to KeyBox(0.925f, 0.450f),
-        PadKey.A to KeyBox(0.835f, 0.565f),
+        // 右侧 ABXY 菱形（间距 150，正菱形）
+        PadKey.Y to KeyBox(1585f / DESIGN_W, 180f / DESIGN_H),
+        PadKey.X to KeyBox(1435f / DESIGN_W, 330f / DESIGN_H),
+        PadKey.B to KeyBox(1735f / DESIGN_W, 330f / DESIGN_H),
+        PadKey.A to KeyBox(1585f / DESIGN_W, 480f / DESIGN_H),
 
-        PadKey.RSTICK to KeyBox(0.838f, 0.820f),
+        // 右下：右摇杆
+        PadKey.RSTICK to KeyBox(1852f / DESIGN_W, 730f / DESIGN_H),
 
-        // 中央：View（双框）— Guide（X）— Menu（三横线），略微斜向布置
-        PadKey.VIEW to KeyBox(0.424f, 0.152f),
-        PadKey.MENU to KeyBox(0.576f, 0.152f),
-        PadKey.GUIDE to KeyBox(0.500f, 0.104f),
+        // 中央：View（双框）— Guide（X 球标）— Menu（三横线）
+        // View / Menu 比 Guide 略低，形成经典 Xbox 中央三键
+        PadKey.VIEW to KeyBox(900f / DESIGN_W, 172f / DESIGN_H),
+        PadKey.GUIDE to KeyBox(1050f / DESIGN_W, 128f / DESIGN_H),
+        PadKey.MENU to KeyBox(1200f / DESIGN_W, 172f / DESIGN_H),
     )
 
     fun clampScale(s: Float): Float =
@@ -82,16 +109,16 @@ object GamepadLayout {
     fun clampRot(r: Float): Float =
         if (r.isNaN()) 0f else r.coerceIn(-MAX_ROT, MAX_ROT)
 
-    /**
-     * 每个按键的大致半径（归一化，相对屏幕短边），用于拖动时防止互相盖住。
-     * 数值取基准尺寸的一半再略放大一点，允许贴得很近但不允许重叠。
-     */
+    /** 每个按键的大致半径（**设计单位**），用于拖动时防止互相盖住。 */
     fun radiusOf(key: PadKey, box: KeyBox): Float {
         val base = when (key) {
-            PadKey.LSTICK, PadKey.RSTICK, PadKey.DPAD -> 0.088f
-            PadKey.Y, PadKey.X, PadKey.B, PadKey.A -> 0.058f
-            PadKey.VIEW, PadKey.MENU, PadKey.GUIDE -> 0.040f
-            PadKey.LT, PadKey.RT, PadKey.LB, PadKey.RB -> 0.075f
+            PadKey.LSTICK, PadKey.RSTICK -> SZ_STICK / 2f
+            PadKey.DPAD -> SZ_DPAD / 2f
+            PadKey.Y, PadKey.X, PadKey.B, PadKey.A -> SZ_FACE / 2f
+            PadKey.GUIDE -> SZ_GUIDE / 2f
+            PadKey.VIEW, PadKey.MENU -> SZ_SYS_W / 2f
+            PadKey.LT, PadKey.RT -> SZ_TRIG_W / 2f
+            PadKey.LB, PadKey.RB -> SZ_SHOULDER_W / 2f
         }
         return base * box.scale
     }
@@ -110,8 +137,9 @@ object GamepadLayout {
         val r1 = radiusOf(key, self)
         for ((other, ob) in layout) {
             if (other == key) continue
-            val dx = cx - ob.cx
-            val dy = cy - ob.cy
+            // 换成设计单位再比距离，否则宽高比会让判定变形
+            val dx = (cx - ob.cx) * DESIGN_W
+            val dy = (cy - ob.cy) * DESIGN_H
             val r2 = radiusOf(other, ob)
             if (dx * dx + dy * dy < (0.72f * (r1 + r2)) * (0.72f * (r1 + r2))) {
                 return true

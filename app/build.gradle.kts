@@ -12,8 +12,8 @@ android {
         applicationId = "com.example.wifipad"
         minSdk = 26
         targetSdk = 35
-        versionCode = 7
-        versionName = "1.5.1"
+        versionCode = 8
+        versionName = "1.5.2"
     }
 
     // Release 签名。密钥随仓库一起提供，方便任何人构建同签名版本；

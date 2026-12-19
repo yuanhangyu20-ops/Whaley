@@ -2,8 +2,8 @@ package com.example.wifipad.ui.components
 
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.foundation.gestures.detectDragGestures
-import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.fillMaxSize
@@ -66,22 +66,32 @@ fun XboxGamepad(
     modifier: Modifier = Modifier
 ) {
     BoxWithConstraints(modifier = modifier.fillMaxSize()) {
-        val unit = min(maxWidth.value, maxHeight.value).dp
         val density = LocalDensity.current
         val wPx = with(density) { maxWidth.toPx() }
         val hPx = with(density) { maxHeight.toPx() }
 
-        // ── 基准尺寸（随屏幕短边缩放）──
-        val faceSize = unit * 0.145f
-        val stickSize = unit * 0.355f
-        val dpadSize = unit * 0.325f
-        val trigW = unit * 0.285f
-        val trigH = unit * 0.125f
-        val shW = unit * 0.325f
-        val shH = unit * 0.115f
-        val sysW = unit * 0.135f
-        val sysH = unit * 0.095f
-        val guideSize = unit * 0.155f
+        // ── 设计坐标系：2100 × 900 的「手柄画布」──────────────
+        // 位置与尺寸都写在这套坐标里，再按**统一比例**缩放到屏幕并居中。
+        // 若像以前那样「宽按宽、高按高」映射，2.2:1 这类宽屏上 ABXY 菱形
+        // 会被横向拉扁、摇杆环会被顶出屏幕下沿。
+        val ds = min(wPx / GamepadLayout.DESIGN_W, hPx / GamepadLayout.DESIGN_H)
+        val originX = (wPx - GamepadLayout.DESIGN_W * ds) / 2f
+        val originY = (hPx - GamepadLayout.DESIGN_H * ds) / 2f
+        val stepX = GamepadLayout.DESIGN_W * ds
+        val stepY = GamepadLayout.DESIGN_H * ds
+        fun du(v: Float): Dp = with(density) { (v * ds).toDp() }
+
+        // ── 基准尺寸（设计单位 → 实际像素）──
+        val faceSize = du(GamepadLayout.SZ_FACE)
+        val stickSize = du(GamepadLayout.SZ_STICK)
+        val dpadSize = du(GamepadLayout.SZ_DPAD)
+        val trigW = du(GamepadLayout.SZ_TRIG_W)
+        val trigH = du(GamepadLayout.SZ_TRIG_H)
+        val shW = du(GamepadLayout.SZ_SHOULDER_W)
+        val shH = du(GamepadLayout.SZ_SHOULDER_H)
+        val sysW = du(GamepadLayout.SZ_SYS_W)
+        val sysH = du(GamepadLayout.SZ_SYS_H)
+        val guideSize = du(GamepadLayout.SZ_GUIDE)
 
         fun box(key: PadKey): KeyBox = layout[key] ?: GamepadLayout.default.getValue(key)
 
@@ -91,23 +101,40 @@ fun XboxGamepad(
             h: Dp
         ): Modifier {
             val b = box(key)
+            val cx = originX + b.cx * stepX
+            val cy = originY + b.cy * stepY
             return Modifier
-                .offset(x = maxWidth * b.cx - w / 2, y = maxHeight * b.cy - h / 2)
+                .offset(
+                    x = with(density) { (cx - w.toPx() / 2f).toDp() },
+                    y = with(density) { (cy - h.toPx() / 2f).toDp() }
+                )
                 .size(w, h)
                 .graphicsLayer { rotationZ = b.rot }
+                // 编辑模式：按下即选中，移动即拖动。
+                // 原先拆成 detectDragGestures + detectTapGestures 两个 pointerInput，
+                // 两者会抢同一个 down 事件（tap 先 consume），导致「点得到、拖不动」。
+                // 这里用单个手势循环同时覆盖「点选」和「拖动」。
                 .pointerInput(editMode, key) {
                     if (!editMode) return@pointerInput
-                    detectDragGestures(
-                        onDragStart = { onSelect(key) },
-                        onDrag = { change, drag ->
-                            change.consume()
-                            onMove(key, drag.x / wPx, drag.y / hPx)
+                    awaitEachGesture {
+                        val down = awaitFirstDown(requireUnconsumed = false)
+                        down.consume()
+                        onSelect(key)
+                        while (true) {
+                            val event = awaitPointerEvent()
+                            val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                            if (!change.pressed) {
+                                change.consume()
+                                break
+                            }
+                            val dx = change.position.x - change.previousPosition.x
+                            val dy = change.position.y - change.previousPosition.y
+                            if (dx != 0f || dy != 0f) {
+                                change.consume()
+                                onMove(key, dx / stepX, dy / stepY)
+                            }
                         }
-                    )
-                }
-                .pointerInput(editMode, key) {
-                    if (!editMode) return@pointerInput
-                    detectTapGestures { onSelect(key) }
+                    }
                 }
         }
 
