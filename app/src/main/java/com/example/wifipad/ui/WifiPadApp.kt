@@ -3,6 +3,8 @@ package com.example.wifipad.ui
 import android.app.Activity
 import android.os.SystemClock
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -13,6 +15,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -21,6 +24,7 @@ import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.Button
 import androidx.compose.material3.DrawerValue
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -30,6 +34,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberDrawerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -44,6 +49,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalView
@@ -61,6 +67,8 @@ import com.example.wifipad.net.GamepadPacket
 import com.example.wifipad.net.Protocol
 import com.example.wifipad.net.UdpSender
 import com.example.wifipad.sensor.MotionController
+import com.example.wifipad.ui.components.GamepadLayout
+import com.example.wifipad.ui.components.PadKey
 import com.example.wifipad.ui.components.XboxGamepad
 import com.example.wifipad.ui.theme.WifiPadTheme
 import kotlinx.coroutines.awaitCancellation
@@ -107,18 +115,37 @@ fun WifiPadApp() {
     var statusText by remember { mutableStateOf("待连接") }
     var pps by remember { mutableIntStateOf(0) }
 
-    // ── 体感开关 / 按键模式（持久化）──
+    // ── 体感开关（持久化）──
     var motionEnabled by rememberSaveable {
         mutableStateOf(prefs.getBoolean("motion", true))
     }
-    var switchMode by rememberSaveable {
-        mutableStateOf(prefs.getBoolean("switchMode", true))
+    LaunchedEffect(motionEnabled) {
+        prefs.edit().putBoolean("motion", motionEnabled).apply()
     }
-    LaunchedEffect(motionEnabled, switchMode) {
-        prefs.edit()
-            .putBoolean("motion", motionEnabled)
-            .putBoolean("switchMode", switchMode)
-            .apply()
+
+    // ── 输出模式：Xbox 360 / PS4 / Switch（持久化）──
+    var outMode by rememberSaveable {
+        mutableStateOf(
+            prefs.getInt("outMode", Protocol.MODE_SWITCH).let {
+                if (it in 1..3) it else Protocol.MODE_SWITCH
+            }
+        )
+    }
+    val switchMode = outMode == Protocol.MODE_SWITCH
+    LaunchedEffect(outMode) {
+        prefs.edit().putInt("outMode", outMode).apply()
+    }
+
+    // ── 按键布局（可拖动/缩放，持久化）──
+    var layout by remember { mutableStateOf(GamepadLayout.load(context)) }
+    var editMode by remember { mutableStateOf(false) }
+    var selectedKey by remember { mutableStateOf<PadKey?>(null) }
+    var showResetConfirm by remember { mutableStateOf(false) }
+
+    fun adjustScale(delta: Float) {
+        val key = selectedKey ?: return
+        val b = layout[key] ?: GamepadLayout.default.getValue(key)
+        layout = layout + (key to b.copy(scale = GamepadLayout.clampScale(b.scale + delta)))
     }
 
     // 设备没有陀螺仪时强制关闭体感，避免开关处于「开」却永远无数据
@@ -186,7 +213,9 @@ fun WifiPadApp() {
                     qz = motion.qz,
                     qw = motion.qw,
                     switchMode = switchMode,
-                    motionEnabled = motionEnabled
+                    motionEnabled = motionEnabled,
+                    outMode = outMode,
+                    guide = state.netGuide
                 )
             }
             try {
@@ -223,8 +252,13 @@ fun WifiPadApp() {
                             onMotionChange = { motionEnabled = it },
                             motionSupported = motion.available,
                             onRecenter = { motion.recenter() },
-                            switchMode = switchMode,
-                            onSwitchModeChange = { switchMode = it },
+                            outMode = outMode,
+                            onOutModeChange = { outMode = it },
+                            onEditLayout = {
+                                selectedKey = null
+                                editMode = true
+                                scope.launch { drawerState.close() }
+                            },
                             ip = ipText,
                             onIpChange = { ipText = it },
                             port = portText,
@@ -249,21 +283,94 @@ fun WifiPadApp() {
                         XboxGamepad(
                             state = state,
                             haptic = haptic,
-                            isDark = isDark
+                            isDark = isDark,
+                            layout = layout,
+                            editMode = editMode,
+                            selected = selectedKey,
+                            onSelect = { selectedKey = it },
+                            onMove = { key, dx, dy ->
+                                val b = layout[key] ?: GamepadLayout.default.getValue(key)
+                                layout = layout + (key to b.copy(
+                                    cx = (b.cx + dx).coerceIn(0.02f, 0.98f),
+                                    cy = (b.cy + dy).coerceIn(0.02f, 0.98f)
+                                ))
+                            }
                         )
 
-                        // 唤出抽屉的小齿轮
-                        IconButton(
-                            onClick = { scope.launch { drawerState.open() } },
-                            modifier = Modifier
-                                .align(Alignment.TopCenter)
-                                .padding(top = 2.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.Settings,
-                                contentDescription = "设置",
-                                tint = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.55f),
-                                modifier = Modifier.size(22.dp)
+                        if (editMode) {
+                            // ── 布局编辑工具条 ──
+                            Row(
+                                modifier = Modifier
+                                    .align(Alignment.BottomCenter)
+                                    .padding(bottom = 6.dp)
+                                    .clip(RoundedCornerShape(16.dp))
+                                    .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.94f))
+                                    .padding(start = 12.dp, end = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column {
+                                    Text(
+                                        text = "编辑布局",
+                                        style = MaterialTheme.typography.labelLarge,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                    Text(
+                                        text = selectedKey?.label ?: "点一下按键再拖动",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                                Spacer(Modifier.width(6.dp))
+                                TextButton(
+                                    onClick = { adjustScale(-0.08f) },
+                                    enabled = selectedKey != null
+                                ) { Text("缩小") }
+                                TextButton(
+                                    onClick = { adjustScale(+0.08f) },
+                                    enabled = selectedKey != null
+                                ) { Text("放大") }
+                                TextButton(onClick = { showResetConfirm = true }) { Text("重置") }
+                                TextButton(onClick = {
+                                    GamepadLayout.save(context, layout)
+                                    editMode = false
+                                }) { Text("完成") }
+                            }
+                        } else {
+                            // 唤出抽屉的小齿轮（挪到底部中央，让开 Guide 键）
+                            IconButton(
+                                onClick = { scope.launch { drawerState.open() } },
+                                modifier = Modifier
+                                    .align(Alignment.BottomCenter)
+                                    .padding(bottom = 2.dp)
+                                    .size(34.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Settings,
+                                    contentDescription = "设置",
+                                    tint = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.35f),
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                        }
+
+                        if (showResetConfirm) {
+                            AlertDialog(
+                                onDismissRequest = { showResetConfirm = false },
+                                title = { Text("恢复默认布局？") },
+                                text = {
+                                    Text("只会把按键的位置与大小恢复默认，不会改动按键映射、体感与网络设置。")
+                                },
+                                confirmButton = {
+                                    TextButton(onClick = {
+                                        layout = GamepadLayout.default
+                                        selectedKey = null
+                                        GamepadLayout.clear(context)
+                                        showResetConfirm = false
+                                    }) { Text("恢复默认") }
+                                },
+                                dismissButton = {
+                                    TextButton(onClick = { showResetConfirm = false }) { Text("取消") }
+                                }
                             )
                         }
                     }
@@ -295,8 +402,9 @@ private fun SettingsDrawer(
     onMotionChange: (Boolean) -> Unit,
     motionSupported: Boolean,
     onRecenter: () -> Unit,
-    switchMode: Boolean,
-    onSwitchModeChange: (Boolean) -> Unit,
+    outMode: Int,
+    onOutModeChange: (Int) -> Unit,
+    onEditLayout: () -> Unit,
     ip: String,
     onIpChange: (String) -> Unit,
     port: String,
@@ -348,25 +456,63 @@ private fun SettingsDrawer(
 
             HorizontalDivider(Modifier.padding(vertical = 8.dp))
 
-            // ── 手柄模式：Xbox / Switch ──
+            // ── 输出模式：Xbox 360 / PS4 / Switch ──
+            Text(
+                "输出模式",
+                style = MaterialTheme.typography.bodyLarge,
+                fontWeight = FontWeight.Bold
+            )
+            Text(
+                when (outMode) {
+                    Protocol.MODE_XBOX -> "电脑上是 Xbox 360 / XInput 手柄，Steam 显示 A/B/X/Y"
+                    Protocol.MODE_PS4 -> "电脑上是 PS4 手柄，游戏显示 △○✕☐"
+                    else -> "Switch 模式：ABXY 交叉 + Yuzu 体感"
+                },
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Spacer(Modifier.height(6.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                ModeChip(
+                    text = "Xbox 360",
+                    selected = outMode == Protocol.MODE_XBOX,
+                    modifier = Modifier.weight(1f),
+                    onClick = { onOutModeChange(Protocol.MODE_XBOX) }
+                )
+                ModeChip(
+                    text = "PS4",
+                    selected = outMode == Protocol.MODE_PS4,
+                    modifier = Modifier.weight(1f),
+                    onClick = { onOutModeChange(Protocol.MODE_PS4) }
+                )
+                ModeChip(
+                    text = "Switch",
+                    selected = outMode == Protocol.MODE_SWITCH,
+                    modifier = Modifier.weight(1f),
+                    onClick = { onOutModeChange(Protocol.MODE_SWITCH) }
+                )
+            }
+
+            HorizontalDivider(Modifier.padding(vertical = 8.dp))
+
+            // ── 按键布局 ──
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Column(Modifier.weight(1f)) {
                     Text(
-                        if (switchMode) "Switch 模式" else "Xbox 模式",
+                        "按键布局",
                         style = MaterialTheme.typography.bodyLarge,
                         fontWeight = FontWeight.Bold
                     )
                     Text(
-                        if (switchMode) "A→B  B→A  X→Y  Y→X（交叉）"
-                        else "A→A  B→B  X→X  Y→Y（直接）",
+                        "拖动调整位置，可单独缩放",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
-                Switch(checked = switchMode, onCheckedChange = onSwitchModeChange)
+                OutlinedButton(onClick = onEditLayout) { Text("编辑") }
             }
 
             HorizontalDivider(Modifier.padding(vertical = 8.dp))
@@ -522,6 +668,41 @@ private fun DebugLine(label: String, value: String) {
             fontFamily = FontFamily.Monospace,
             fontSize = 11.sp,
             color = MaterialTheme.colorScheme.onSurface
+        )
+    }
+}
+
+/** 输出模式三选一的小胶囊按钮。 */
+@Composable
+private fun ModeChip(
+    text: String,
+    selected: Boolean,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit
+) {
+    val bg = if (selected) {
+        MaterialTheme.colorScheme.primary
+    } else {
+        MaterialTheme.colorScheme.surfaceVariant
+    }
+    val fg = if (selected) {
+        MaterialTheme.colorScheme.onPrimary
+    } else {
+        MaterialTheme.colorScheme.onSurfaceVariant
+    }
+    Box(
+        modifier = modifier
+            .height(38.dp)
+            .clip(RoundedCornerShape(10.dp))
+            .background(bg)
+            .clickable { onClick() },
+        contentAlignment = Alignment.Center
+    ) {
+        Text(
+            text = text,
+            style = MaterialTheme.typography.labelLarge,
+            fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
+            color = fg
         )
     }
 }

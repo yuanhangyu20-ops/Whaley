@@ -27,13 +27,16 @@ object Btn {
     const val R3 = 14
     const val VIEW = 15
     const val MENU = 16
+    /** Guide（Xbox 西瓜键 / PS 键）：不占 16 位按键掩码，单独走 flags */
+    const val GUIDE = 17
 
     val names: Map<Int, String> = mapOf(
         A to "A", B to "B", X to "X", Y to "Y",
         DPAD_UP to "UP", DPAD_DOWN to "DOWN",
         DPAD_LEFT to "LEFT", DPAD_RIGHT to "RIGHT",
         LT to "LT", RT to "RT", LB to "LB", RB to "RB",
-        L3 to "L3", R3 to "R3", VIEW to "VIEW", MENU to "MENU"
+        L3 to "L3", R3 to "R3", VIEW to "VIEW", MENU to "MENU",
+        GUIDE to "GUIDE"
     )
 
     fun protocolBit(id: Int): Int = when (id) {
@@ -111,6 +114,11 @@ class GamepadState {
     var netRTrigger = 0f
         private set
 
+    /** Guide 键状态（网络线程读） */
+    @Volatile
+    var netGuide = false
+        private set
+
     fun setStick(x: Float, y: Float) {
         stickX = x
         stickY = y
@@ -137,12 +145,20 @@ class GamepadState {
 
     fun press(id: Int) {
         if (!pressed.contains(id)) pressed.add(id)
+        if (id == Btn.GUIDE) {
+            netGuide = true
+            return
+        }
         val bit = Btn.protocolBit(id)
         buttonMask.updateAndGet { current -> current or bit }
     }
 
     fun release(id: Int) {
         pressed.remove(id)
+        if (id == Btn.GUIDE) {
+            netGuide = false
+            return
+        }
         val bit = Btn.protocolBit(id)
         buttonMask.updateAndGet { current -> current and bit.inv() }
     }

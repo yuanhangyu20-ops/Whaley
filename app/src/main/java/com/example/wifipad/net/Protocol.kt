@@ -11,8 +11,11 @@ import java.nio.ByteOrder
  * offset size field
  * 0      2    magic     "WP"
  * 2      1    version   2
- * 3      1    flags     bit0: 按键模式 (0=Xbox 直接映射, 1=Switch 交叉映射)
+ * 3      1    flags     bit0: 旧版按键模式 (0=Xbox 直接映射, 1=Switch 交叉映射)
  *                       bit1: 体感数据有效 (1=开, 0=关，此时 gx..az 恒为 0)
+ *                       bit2: 体感字段已是 DSU 约定值（原样透传）
+ *                       bit3-4: 输出模式 1=Xbox 360 2=PS4 3=Switch
+ *                       bit5: Guide 键按下（Xbox 西瓜键 / PS 键）
  * 4      4    seq       包序号（u32，自增）
  * 8      8    timestamp 手机 uptime（ms，u64）
  * 16     2    buttons   按键位掩码（u16）：
@@ -75,6 +78,18 @@ object Protocol {
      * 未置位时维持旧语义：0.01 rad/s、0.01 m/s²、手机原生轴向。
      */
     const val FLAG_MT_DSU = 1 shl 2
+
+    // ── 输出模式（flags bit3-4）──
+    /** 虚拟 Xbox 360 / XInput 手柄：Steam、原生 XInput 游戏 */
+    const val MODE_XBOX = 1
+    /** 虚拟 PS4（DualShock 4）：Steam、支持 DS4 图标的游戏 */
+    const val MODE_PS4 = 2
+    /** Switch 模式：虚拟 DS4 + ABXY 交叉映射 + Yuzu/DSU 体感 */
+    const val MODE_SWITCH = 3
+    /** 模式字段在 flags 中的起始位 */
+    const val FLAG_MODE_SHIFT = 3
+    /** Guide 键（西瓜键 / PS 键） */
+    const val FLAG_GUIDE = 1 shl 5
 }
 
 /** 一帧完整的输入状态 */
@@ -102,7 +117,11 @@ data class GamepadPacket(
     /** true = Switch 模式（PC 端做 ABXY 交叉映射）*/
     val switchMode: Boolean = false,
     /** true = 本帧携带有效体感数据 */
-    val motionEnabled: Boolean = true
+    val motionEnabled: Boolean = true,
+    /** 输出模式：Protocol.MODE_XBOX / MODE_PS4 / MODE_SWITCH */
+    val outMode: Int = Protocol.MODE_SWITCH,
+    /** Guide 键是否按下（不占按键位，单独走 flags）*/
+    val guide: Boolean = false
 ) {
     fun encode(): ByteArray {
         val buf = ByteBuffer.allocate(Protocol.PACKET_SIZE).order(ByteOrder.LITTLE_ENDIAN)
@@ -110,7 +129,11 @@ data class GamepadPacket(
         buf.put('P'.code.toByte())
         buf.put(Protocol.VERSION.toByte())
         var flags = 0
-        if (switchMode) flags = flags or Protocol.FLAG_MODE_SWITCH
+        val mode = if (outMode in 1..3) outMode
+        else if (switchMode) Protocol.MODE_SWITCH else Protocol.MODE_PS4
+        flags = flags or ((mode and 0x03) shl Protocol.FLAG_MODE_SHIFT)
+        if (mode == Protocol.MODE_SWITCH) flags = flags or Protocol.FLAG_MODE_SWITCH
+        if (guide) flags = flags or Protocol.FLAG_GUIDE
         if (motionEnabled) {
             flags = flags or Protocol.FLAG_MOTION
             // 采集端已完成 DSUController 的全部换算，PC 端只需透传

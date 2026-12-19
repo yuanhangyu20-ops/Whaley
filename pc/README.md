@@ -1,6 +1,38 @@
-# Yuzu_Bridge.py — 使用指南
+# 鲸小游桥接（Yuzu_Bridge.py）— 使用指南
 
-把手机上的 **WifiPad** App 变成 Yuzu 模拟器可用的手柄（按键 + 摇杆 + **体感**）。
+把手机上的 **鲸小游** App 变成电脑/模拟器可用的手柄（按键 + 摇杆 + **体感**）。
+
+---
+
+## 零、1.5.0 有什么新东西
+
+| 改动 | 说明 |
+|---|---|
+| **三种输出模式** | Xbox 360 / XInput、PS4 / DS4、Switch + DSU，手机抽屉里一键切换，桥接热切换虚拟手柄 |
+| **日志默认精简** | 主界面只留「最近事件」一行 + 6 个关键指标，详细日志点「展开日志」才出现 |
+| **可视化状态** | 手机在线/离线、IP:端口、DSU 客户端数、已推送帧数、输出模式、体感开关，一眼可见 |
+
+`--mode` 命令行参数仍然是默认值，但**手机端发来的模式会覆盖它**（连接后以手机为准）。
+
+```powershell
+python Yuzu_Bridge.py                    # 默认 Switch 模式（给 Yuzu 用，带体感）
+python Yuzu_Bridge.py --mode xbox        # 默认 Xbox 360，给 Steam / XInput 游戏
+python Yuzu_Bridge.py --mode ps4         # 默认 PS4，Steam 显示 PS4 手柄
+```
+
+### 三种模式怎么选
+
+| 场景 | 选哪个 | 原因 |
+|---|---|---|
+| Yuzu 模拟器（塞尔达等） | **Switch** | 只有这个模式会同时开 DSU 体感通道 |
+| Steam 游戏 | **PS4** | 实测 Steam / SDL 能正常读到 DS4 的按键；配合 Steam Input 可显示 A/B/X/Y |
+| 原生 XInput 游戏（多数 PC 游戏） | **Xbox 360** | 系统层 XInput 直接认，手柄列表里就是 Xbox 手柄 |
+
+> ⚠️ 实测记录（2026-12-19，本机）：ViGEmBus 的 **Xbox 360** 虚拟手柄在 XInput API 下读写完全正常
+> （`XInputGetState` 拿到 `wButtons=0x1011 LT=200 LX=20000`），
+> 但用 Yuzu 自带的 `SDL2.dll` 枚举时**只能看到设备名、读不到按键值**。
+> 也就是说：Xbox 模式对「走 XInput 的游戏」有效，对「走 SDL 的软件」（Yuzu、Steam 的控制器层）可能收不到输入。
+> 如果 Steam 里 Xbox 模式没反应，就切回 **PS4** 模式 —— Steam 那边是 DS4 也能映射成 Xbox 布局（Steam Input）。
 
 ---
 
@@ -10,9 +42,9 @@
 
 | 身份 | 作用 | 端口 |
 |---|---|---|
-| **虚拟 Xbox 360 手柄** | 用 ViGEmBus 驱动创建，把手机的按键/摇杆映射成 Windows 标准手柄 | — |
+| **虚拟手柄** | 用 ViGEmBus 驱动创建，按手机选择的模式分别是 Xbox 360 / DS4 / （Switch 模式也用 DS4 承载按键） | — |
 | **DSU / Cemuhook 服务端** | 把手机的陀螺仪/加速度计转换成 Yuzu 认识的体感协议 | UDP 26760 |
-| **手机数据接收端** | 接收 App 发来的 WP v2 数据包 | UDP 12345 |
+| **手机数据接收端** | 接收 App 发来的 WP v3 数据包 | UDP 12345 |
 
 数据流：
 

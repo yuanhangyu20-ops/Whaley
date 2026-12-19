@@ -57,7 +57,7 @@ APP_MAGIC = b"WP"
 APP_VERSION = 3
 
 # 程序版本（GUI 标题与 --version 使用）
-__version__ = "1.3.1"
+__version__ = "1.5.0"
 APP_PACKET_SIZE = APP_PACKET.size
 APP_PACKET_SIZE_V2 = APP_PACKET_V2.size
 
@@ -83,6 +83,7 @@ B_MENU = 1 << 15
 FLAG_MODE_SWITCH = 1 << 0   # 1 = Switch 交叉映射, 0 = Xbox 直接映射
 FLAG_MOTION = 1 << 1        # 1 = 本帧体感有效
 FLAG_MT_DSU = 1 << 2        # 1 = 传感器字段已是 DSU 最终值（deg/s + g，Switch 轴向）
+FLAG_GUIDE = 1 << 5         # 1 = 中央 Xbox Guide 键按下
 
 BTN_NAMES = {
     B_A: "A", B_B: "B", B_X: "X", B_Y: "Y",
@@ -124,6 +125,9 @@ DS4_DPAD_NW = 7
 DS4_DPAD_NONE = 8
 DS4_DPAD_MASK = 0x0F
 
+# DS4 的 PS(Guide) 键在 bSpecial 字段里，ViGEm 用 0x01 表示。
+DS4_SPECIAL_PS = 0x01
+
 VIGEM_ERROR_NONE = 0x20000000
 VIGEM_ERRORS = {
     0xE0000001: "初始化失败",
@@ -159,6 +163,75 @@ class DS4_REPORT(ctypes.Structure):
         ("bTriggerL", ctypes.c_ubyte),  # 0..255
         ("bTriggerR", ctypes.c_ubyte),
     ]
+
+
+# ── Xbox 360 输入报告（ViGEmBus XUSB） ──────────────────────────
+#
+# 和 DS4 报告的差别很关键：
+#   · 摇杆是 int16（-32768..32767），不是 u8
+#   · 扳机是 u8（0..255），但**没有**对应的按键位，只有模拟量
+#   · 十字键是 4 个独立按键位，不是 DS4 的 4 位 HAT 编码
+class XUSB_REPORT(ctypes.Structure):
+    """viGEmBus 的 Xbox 360（XInput）输入报告"""
+    _fields_ = [
+        ("wButtons", ctypes.c_ushort),
+        ("bLeftTrigger", ctypes.c_ubyte),
+        ("bRightTrigger", ctypes.c_ubyte),
+        ("sThumbLX", ctypes.c_short),
+        ("sThumbLY", ctypes.c_short),
+        ("sThumbRX", ctypes.c_short),
+        ("sThumbRY", ctypes.c_short),
+    ]
+
+
+XUSB_GAMEPAD_DPAD_UP = 0x0001
+XUSB_GAMEPAD_DPAD_DOWN = 0x0002
+XUSB_GAMEPAD_DPAD_LEFT = 0x0004
+XUSB_GAMEPAD_DPAD_RIGHT = 0x0008
+XUSB_GAMEPAD_START = 0x0010
+XUSB_GAMEPAD_BACK = 0x0020
+XUSB_GAMEPAD_LEFT_THUMB = 0x0040
+XUSB_GAMEPAD_RIGHT_THUMB = 0x0080
+XUSB_GAMEPAD_LEFT_SHOULDER = 0x0100
+XUSB_GAMEPAD_RIGHT_SHOULDER = 0x0200
+XUSB_GAMEPAD_GUIDE = 0x0400
+XUSB_GAMEPAD_A = 0x1000
+XUSB_GAMEPAD_B = 0x2000
+XUSB_GAMEPAD_X = 0x4000
+XUSB_GAMEPAD_Y = 0x8000
+
+# ── 输出模式 ──
+# 1 = Xbox 360 / XInput（Steam、Windows 游戏直接认成 Xbox 手柄）
+# 2 = DualShock 4（Yuzu 用 SDL 读 DS4 的 HID 报告）
+# 3 = Switch 语义（DS4 硬件 + ABXY 交叉 + DSU 体感）
+MODE_XBOX = 1
+MODE_DS4 = 2
+MODE_SWITCH = 3
+
+MODE_NAMES = {
+    MODE_XBOX: "Xbox 360",
+    MODE_DS4: "PS4",
+    MODE_SWITCH: "Switch",
+}
+
+
+def mode_from_flags(flags: int) -> int:
+    """
+    从手机 flags 里解出输出模式。
+
+    bit3-4 是 v1.5 新增的显式模式位：
+      1 = Xbox 360, 2 = PS4, 3 = Switch
+    老版本 App 不填这两位（=0），此时退回读 bit0：
+      bit0=1 → Switch（老行为），bit0=0 → PS4。
+    """
+    m = (flags >> 3) & 0x03
+    if m == 1:
+        return MODE_XBOX
+    if m == 2:
+        return MODE_DS4
+    if m == 3:
+        return MODE_SWITCH
+    return MODE_SWITCH if (flags & FLAG_MODE_SWITCH) else MODE_DS4
 
 
 # ══════════════════════════════════════════════════════════════════
@@ -285,6 +358,193 @@ class VirtualDS4:
             pass
 
 
+def _resolve_dll(dll_path: str | None = None) -> str:
+    """定位 ViGEmClient.dll：先资源目录（打包后是 _MEIPASS），再 exe 同级"""
+    if dll_path is None:
+        for base in (resource_dir(), app_dir()):
+            cand = os.path.join(base, "ViGEmClient.dll")
+            if os.path.isfile(cand):
+                dll_path = cand
+                break
+        else:
+            dll_path = os.path.join(resource_dir(), "ViGEmClient.dll")
+    if not os.path.isfile(dll_path):
+        raise FileNotFoundError(f"找不到 ViGEmClient.dll：{dll_path}")
+    return dll_path
+
+
+def _open_vigem_client(dll_path: str | None = None):
+    """加载 DLL 并连上 ViGEmBus，返回 (dll, client)"""
+    dll = ctypes.CDLL(_resolve_dll(dll_path))
+    dll.vigem_alloc.argtypes = ()
+    dll.vigem_alloc.restype = ctypes.c_void_p
+    dll.vigem_free.argtypes = (ctypes.c_void_p,)
+    dll.vigem_free.restype = None
+    dll.vigem_connect.argtypes = (ctypes.c_void_p,)
+    dll.vigem_connect.restype = ctypes.c_uint
+    dll.vigem_disconnect.argtypes = (ctypes.c_void_p,)
+    dll.vigem_disconnect.restype = None
+    dll.vigem_target_free.argtypes = (ctypes.c_void_p,)
+    dll.vigem_target_free.restype = None
+    dll.vigem_target_add.argtypes = (ctypes.c_void_p, ctypes.c_void_p)
+    dll.vigem_target_add.restype = ctypes.c_uint
+    dll.vigem_target_remove.argtypes = (ctypes.c_void_p, ctypes.c_void_p)
+    dll.vigem_target_remove.restype = ctypes.c_uint
+
+    client = dll.vigem_alloc()
+    if not client:
+        raise RuntimeError("vigem_alloc 失败")
+    err = dll.vigem_connect(client)
+    if err != VIGEM_ERROR_NONE:
+        dll.vigem_free(client)
+        raise RuntimeError(
+            f"连接 ViGEmBus 失败：{VirtualDS4._err_text(err)}\n"
+            f"请确认已安装 ViGEmBus 驱动且服务正在运行。")
+    return dll, client
+
+
+class VirtualX360:
+    """
+    通过 ViGEmClient.dll 创建并驱动一个虚拟 Xbox 360 手柄。
+
+    为什么另起一个类而不是改造 VirtualDS4？
+    ─────────────────────────────
+    DS4 目标走 HID 报告（Yuzu/SDL 靠它读手柄），Xbox 360 目标走 XInput
+    （Steam/Windows 游戏靠它认手柄）。两者报告结构、更新接口都不同，
+    但共用同一个 ViGEmBus 驱动与 client 生命周期，所以只换 target 类型。
+    """
+
+    def __init__(self, dll_path: str | None = None):
+        self._dll, self._client = _open_vigem_client(dll_path)
+        d = self._dll
+        d.vigem_target_x360_alloc.argtypes = ()
+        d.vigem_target_x360_alloc.restype = ctypes.c_void_p
+        d.vigem_target_x360_update.argtypes = (
+            ctypes.c_void_p, ctypes.c_void_p, XUSB_REPORT)
+        d.vigem_target_x360_update.restype = ctypes.c_uint
+
+        self._target = d.vigem_target_x360_alloc()
+        if not self._target:
+            d.vigem_disconnect(self._client)
+            d.vigem_free(self._client)
+            raise RuntimeError("vigem_target_x360_alloc 失败")
+
+        err = d.vigem_target_add(self._client, self._target)
+        if err != VIGEM_ERROR_NONE:
+            d.vigem_target_free(self._target)
+            d.vigem_disconnect(self._client)
+            d.vigem_free(self._client)
+            raise RuntimeError(
+                f"添加虚拟 Xbox 360 手柄失败：{VirtualDS4._err_text(err)}")
+
+        self._connected = True
+        # 等 XInput 完成枚举，否则最初的报告会被丢弃
+        time.sleep(2.5)
+
+    def update(self, report) -> int:
+        return self._dll.vigem_target_x360_update(
+            self._client, self._target, report)
+
+    def close(self):
+        if not self._connected:
+            return
+        self._connected = False
+        try:
+            self._dll.vigem_target_remove(self._client, self._target)
+            self._dll.vigem_target_free(self._target)
+            self._dll.vigem_disconnect(self._client)
+            self._dll.vigem_free(self._client)
+        except Exception:
+            pass
+
+
+def probe_vigem(dll_path: str | None = None) -> None:
+    """快速验证驱动可用（连上再断开），失败抛异常"""
+    dll, client = _open_vigem_client(dll_path)
+    try:
+        dll.vigem_disconnect(client)
+        dll.vigem_free(client)
+    except Exception:
+        pass
+
+
+class PadOutput:
+    """
+    虚拟手柄输出管理器：同一时刻只保留**一个**虚拟设备。
+
+    手机在设置里切换「Xbox 360 / PS4 / Switch」时，这里把旧设备摘掉、
+    按新模式新建一个，避免同时存在两个手柄造成重复输入。
+    """
+
+    def __init__(self, mode: int = MODE_SWITCH, dll_path: str | None = None,
+                 eager: bool = True):
+        self._dll_path = dll_path
+        self._lock = threading.Lock()
+        self._pad = None
+        self.mode = 0 if eager else (mode if mode in MODE_NAMES else MODE_SWITCH)
+        self.frames = 0
+        if eager:
+            self.set_mode(mode)
+        else:
+            # 只验证驱动，真正的虚拟设备等手机首包报出模式后再建，
+            # 避免启动瞬间先闪一个 DS4 再换成 Xbox。
+            probe_vigem(dll_path)
+
+    def set_mode(self, mode: int) -> bool:
+        if mode not in MODE_NAMES:
+            mode = MODE_SWITCH
+        with self._lock:
+            same = (mode == self.mode and self._pad is not None)
+            old = None if same else self._pad
+            if not same:
+                self._pad = None
+        if same:
+            return True
+        if old is not None:
+            old.close()
+            # 给系统一点时间释放设备槽位，否则 XInput 可能残留旧设备
+            time.sleep(0.4)
+        pad = VirtualX360(self._dll_path) if mode == MODE_XBOX \
+            else VirtualDS4(self._dll_path)
+        with self._lock:
+            self._pad = pad
+            self.mode = mode
+        return True
+
+    def update(self, s: dict) -> int:
+        with self._lock:
+            pad, mode = self._pad, self.mode
+        if pad is None:
+            return VIGEM_ERROR_NONE
+        if mode == MODE_XBOX:
+            rep = build_report_x360(s)
+        else:
+            rep = build_report(s, mode == MODE_SWITCH)
+        self.frames += 1
+        return pad.update(rep)
+
+    def jiggle(self):
+        """启动抖动：发几帧明显变化的报告，让系统/SDL 立刻感知设备活动"""
+        probes = (
+            {"buttons": B_A, "lt": 1.0, "rt": 1.0,
+             "lx": -1.0, "ly": 1.0, "rx": 1.0, "ry": -1.0},
+            {"buttons": 0, "lt": 0.0, "rt": 0.0,
+             "lx": 1.0, "ly": -1.0, "rx": -1.0, "ry": 1.0},
+            {"buttons": 0, "lt": 0.0, "rt": 0.0,
+             "lx": 0.0, "ly": 0.0, "rx": 0.0, "ry": 0.0},
+        )
+        for probe in probes:
+            for _ in range(4):
+                self.update(probe)
+                time.sleep(0.02)
+
+    def close(self):
+        with self._lock:
+            pad, self._pad = self._pad, None
+        if pad is not None:
+            pad.close()
+
+
 # ══════════════════════════════════════════════════════════════════
 #  共享状态
 # ══════════════════════════════════════════════════════════════════
@@ -315,6 +575,8 @@ class SharedState:
         # 手机已把体感算成 DSU 最终值（deg/s + g，Switch 轴向）时必须原样透传。
         # 忘了把这个字段存进 state 会让锚定重新生效，把真实转动抵消掉。
         self.mt_dsu = False          # 由手机 flags 更新
+        self.out_mode = MODE_SWITCH  # 虚拟手柄输出模式（由手机 flags 更新）
+        self.guide = False           # Xbox Guide 键（由手机 flags 更新）
         self.qx = 0.0                # 手机相对姿态四元数
         self.qy = 0.0
         self.qz = 0.0
@@ -340,6 +602,8 @@ class SharedState:
             self.switch_mode = pkt.get("switch_mode", True)
             self.motion_enabled = pkt.get("motion_enabled", True)
             self.mt_dsu = pkt.get("mt_dsu", False)
+            self.out_mode = pkt.get("out_mode", MODE_SWITCH)
+            self.guide = pkt.get("guide", False)
             self.qx = pkt.get("qx", 0.0)
             self.qy = pkt.get("qy", 0.0)
             self.qz = pkt.get("qz", 0.0)
@@ -363,6 +627,8 @@ class SharedState:
                 "switch_mode": self.switch_mode,
                 "motion_enabled": self.motion_enabled,
                 "mt_dsu": self.mt_dsu,
+                "out_mode": self.out_mode,
+                "guide": self.guide,
                 "qx": self.qx, "qy": self.qy,
                 "qz": self.qz, "qw": self.qw,
                 "has_quat": self.has_quat,
@@ -967,10 +1233,13 @@ class PhoneReceiver(threading.Thread):
             # 而不是全 0 —— 全 0 会让 Yuzu 认为手柄翻转朝下。
             motion_on = bool(flags & FLAG_MOTION)
             mt_dsu = bool(flags & FLAG_MT_DSU)
+            out_mode = mode_from_flags(flags)
+            guide = bool(flags & FLAG_GUIDE)
             if not getattr(self, "_dbg_flags", False):
                 self._dbg_flags = True
                 print(f"[DBG] 首包 flags=0x{flags:02x} ver={ver} "
                       f"motion_on={motion_on} mt_dsu={mt_dsu} "
+                      f"out={MODE_NAMES.get(out_mode)} "
                       f"gyro_raw=({gx},{gy},{gz}) acc_raw=({ax},{ay},{az})",
                       flush=True)
             if motion_on and mt_dsu:
@@ -1005,6 +1274,8 @@ class PhoneReceiver(threading.Thread):
                 "switch_mode": bool(flags & FLAG_MODE_SWITCH),
                 "motion_enabled": motion_on,
                 "mt_dsu": mt_dsu,
+                "out_mode": out_mode,
+                "guide": guide,
                 "qx": qx, "qy": qy, "qz": qz, "qw": qw,
                 "has_quat": has_quat and motion_on,
             })
@@ -1108,7 +1379,8 @@ def build_report(s: dict, swap_abxy: bool = True) -> DS4_REPORT:
 
     rep = DS4_REPORT()
     rep.wButtons = wb
-    rep.bSpecial = 0
+    # DS4 的 PS(Guide) 键在 bSpecial 里，不属于 wButtons 位域
+    rep.bSpecial = DS4_SPECIAL_PS if s.get("guide") else 0
     # 扳机是模拟量 0..255
     rep.bTriggerL = int(max(0.0, min(1.0, s["lt"])) * 255)
     rep.bTriggerR = int(max(0.0, min(1.0, s["rt"])) * 255)
@@ -1119,49 +1391,109 @@ def build_report(s: dict, swap_abxy: bool = True) -> DS4_REPORT:
     return rep
 
 
-def pad_loop(gamepad: VirtualDS4, state: SharedState, stop: threading.Event,
+def stick_x360(v: float) -> int:
+    """[-1,1] → [-32768, 32767]"""
+    v = max(-1.0, min(1.0, v))
+    return int(round(v * 32767.0))
+
+
+def build_report_x360(s: dict) -> XUSB_REPORT:
+    """
+    手机按键 → Xbox 360（XInput）报告
+
+    手机界面本身就是 Xbox 布局（A 在下、B 在右、X 在左、Y 在上），
+    所以这里一一对应，**不做** ABXY 交叉——交叉只服务 Switch 语义。
+    """
+    b = s["buttons"]
+    mask = 0
+    if b & B_A:
+        mask |= XUSB_GAMEPAD_A
+    if b & B_B:
+        mask |= XUSB_GAMEPAD_B
+    if b & B_X:
+        mask |= XUSB_GAMEPAD_X
+    if b & B_Y:
+        mask |= XUSB_GAMEPAD_Y
+    if b & B_LB:
+        mask |= XUSB_GAMEPAD_LEFT_SHOULDER
+    if b & B_RB:
+        mask |= XUSB_GAMEPAD_RIGHT_SHOULDER
+    if b & B_L3:
+        mask |= XUSB_GAMEPAD_LEFT_THUMB
+    if b & B_R3:
+        mask |= XUSB_GAMEPAD_RIGHT_THUMB
+    # VIEW → Back，MENU → Start
+    if b & B_VIEW:
+        mask |= XUSB_GAMEPAD_BACK
+    if b & B_MENU:
+        mask |= XUSB_GAMEPAD_START
+    if s.get("guide"):
+        mask |= XUSB_GAMEPAD_GUIDE
+    # XInput 的十字键是 4 个独立位（不像 DS4 用 HAT 编码），可同时按对角
+    if b & B_UP:
+        mask |= XUSB_GAMEPAD_DPAD_UP
+    if b & B_DOWN:
+        mask |= XUSB_GAMEPAD_DPAD_DOWN
+    if b & B_LEFT:
+        mask |= XUSB_GAMEPAD_DPAD_LEFT
+    if b & B_RIGHT:
+        mask |= XUSB_GAMEPAD_DPAD_RIGHT
+
+    rep = XUSB_REPORT()
+    rep.wButtons = mask
+    # 扳机只有模拟量：数字位按下时给满
+    lt = 1.0 if (b & B_LT) else s["lt"]
+    rt = 1.0 if (b & B_RT) else s["rt"]
+    rep.bLeftTrigger = int(max(0.0, min(1.0, lt)) * 255)
+    rep.bRightTrigger = int(max(0.0, min(1.0, rt)) * 255)
+    rep.sThumbLX = stick_x360(s["lx"])
+    rep.sThumbLY = stick_x360(s["ly"])     # XInput 的 Y 轴向上为正
+    rep.sThumbRX = stick_x360(s["rx"])
+    rep.sThumbRY = stick_x360(s["ry"])
+    return rep
+
+
+def pad_loop(pad: PadOutput, state: SharedState, stop: threading.Event,
              swap_abxy: bool = True):
-    """60Hz 推送虚拟手柄状态"""
+    """60Hz 推送虚拟手柄状态；手机请求换模式时热切换虚拟设备"""
     frame = 1.0 / 60.0
     next_t = time.monotonic()
     errors = 0
     frames = 0
     try:
-        # ── 启动抖动 ──
-        # 先发几帧明显不同的报告，让 SDL/系统立刻感知到设备活动
-        for jiggle in (
-            (DS4_CROSS, 255, 255, 0, 0),      # A + 摇杆打到一边
-            (0, 0, 0, 255, 255),              # 反向
-            (0, 128, 128, 128, 128),          # 回中
-        ):
-            r = DS4_REPORT()
-            r.wButtons = jiggle[0]
-            r.bSpecial = 0
-            r.bTriggerL = 0
-            r.bTriggerR = 0
-            r.bThumbLX = jiggle[1]
-            r.bThumbLY = jiggle[2]
-            r.bThumbRX = jiggle[3]
-            r.bThumbRY = jiggle[4]
-            for _ in range(5):
-                gamepad.update(r)
-                time.sleep(0.02)
-        print("[PAD] 已发送启动抖动", flush=True)
+        # ── 先等手机首包，据此决定创建哪种虚拟设备 ──
+        # 否则「Xbox 模式」会先闪一个 DS4 出来，Steam 可能把它记成 PS4 手柄。
+        t0 = time.monotonic()
+        while not stop.is_set() and time.monotonic() - t0 < 2.5:
+            if state.snapshot().get("packets", 0) > 0:
+                break
+            time.sleep(0.05)
+        snap = state.snapshot()
+        want = snap.get("out_mode", pad.mode)
+        if want != pad.mode:
+            try:
+                pad.set_mode(want)
+            except Exception as e:
+                print(f"[PAD] 初始化输出模式失败：{e}", flush=True)
+        pad.jiggle()
+        print(f"[PAD] 虚拟手柄就绪 → {MODE_NAMES.get(pad.mode, '?')}", flush=True)
 
         while not stop.is_set():
             s = state.snapshot()
-            # 手机端的模式优先；命令行 --no-swap 只是默认值
-            use_swap = s.get("switch_mode", swap_abxy)
-            rep = build_report(s, use_swap)
-            err = gamepad.update(rep)
+            # 手机端请求的输出模式优先；命令行 --no-swap 只影响 Switch 交叉
+            want = s.get("out_mode", pad.mode)
+            if want != pad.mode:
+                try:
+                    pad.set_mode(want)
+                    pad.jiggle()
+                    print(f"[PAD] 输出模式已切换 → "
+                          f"{MODE_NAMES.get(pad.mode, '?')}", flush=True)
+                except Exception as e:
+                    errors += 1
+                    if errors == 1:
+                        print(f"[PAD] 切换输出模式失败：{e}", flush=True)
+            err = pad.update(s)
             frames += 1
-            if frames % 300 == 0:
-                print(
-                    f"[PAD] 已推送 {frames} 帧  "
-                    f"btn=0x{rep.wButtons:04X} LT={rep.bTriggerL} RT={rep.bTriggerR} "
-                    f"L=({rep.bThumbLX},{rep.bThumbLY}) R=({rep.bThumbRX},{rep.bThumbRY}) ret=0x{err:08X}",
-                    flush=True,
-                )
             if err != VIGEM_ERROR_NONE:
                 errors += 1
                 if errors == 1:
@@ -1385,7 +1717,8 @@ class BridgeService:
         """启动全部组件。失败时 self.error 里是原因，返回 False。"""
         # 1. 虚拟手柄（最可能失败的一步，先做）
         try:
-            self.gamepad = VirtualDS4()
+            # eager=False：先只验证驱动，等手机首包报出模式再建对应设备
+            self.gamepad = PadOutput(MODE_SWITCH, eager=False)
         except Exception as e:
             self.error = str(e)
             return False
@@ -1458,7 +1791,9 @@ class BridgeService:
             "online": online,
             "pps": s["packets"],
             "keys": keys,
-            "mode": "Switch" if s.get("switch_mode", True) else "Xbox",
+            "out_mode": s.get("out_mode", MODE_SWITCH),
+            "mode": MODE_NAMES.get(s.get("out_mode", MODE_SWITCH), "Switch"),
+            "guide": bool(s.get("guide", False)),
             "motion": bool(s.get("motion_enabled", True)),
             "has_quat": bool(s.get("has_quat")),
             "anchor_deg": anchor_deg,
