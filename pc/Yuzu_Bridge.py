@@ -948,9 +948,11 @@ class PhoneReceiver(threading.Thread):
             if magic != APP_MAGIC:
                 continue
 
-            if self._peer != addr:
+            # 只比 IP：App 会同时用两个源端口发包，比 (ip, port) 会每帧都"重连"一次，
+            # 把控制台刷爆并拖慢收包线程。
+            if self._peer is None or self._peer[0] != addr[0]:
                 self._peer = addr
-                print(f"[RX] 手机已连接 ← {addr[0]}:{addr[1]}")
+                print(f"[RX] 手机已连接 ← {addr[0]}")
 
             # 体感：手机已把关闭时的传感器字段清 0，这里再按 flags 防一手。
             # 体感关闭时上报「设备水平静止」的标准姿态 (0,0,1g) + 零角速度，
