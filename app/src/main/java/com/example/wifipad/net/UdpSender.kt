@@ -64,7 +64,18 @@ class UdpSender {
 
                 while (isActive) {
                     val data = provider().encode()
-                    sock.send(DatagramPacket(data, data.size, target, port))
+                    // 单次发送失败不能拖死整个发送循环。
+                    // 最常见的是 PortUnreachableException：PC 端桥重启的那一两秒里
+                    // 没人监听 12345，系统收到 ICMP port unreachable 后会把它
+                    // 变成下一次 send 的异常。旧实现直接抛到外层 catch，
+                    // 整个协程结束 → App 静默停发，用户看到的就是「体感没反应了」。
+                    try {
+                        sock.send(DatagramPacket(data, data.size, target, port))
+                    } catch (e: java.net.PortUnreachableException) {
+                        // 桥还没起来，丢掉这一帧继续
+                    } catch (e: java.io.IOException) {
+                        // 其他瞬时错误同样跳过
+                    }
                     onSent?.invoke()
 
                     next += frameNs

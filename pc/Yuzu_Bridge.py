@@ -882,6 +882,14 @@ class DSUServer(threading.Thread):
         struct.pack_into("<fff", p, 56, ax, ay, az)     # 加速度（g）
         struct.pack_into("<fff", p, 68, gp, gy, gr)     # 角速度（deg/s）
 
+        # ── 双写：兼容 Cemuhook 标准的「紧凑」偏移 ──
+        # 两种流派并存：
+        #   A) 标准 cemuhook：accel@28 / gyro@40（按钮区 16..27 之后紧接运动数据）
+        #   B) DSUController/DSU Manager 流：accel@56 / gyro@68（触摸区之后）
+        # 两段互不重叠（28..51 与 56..79），因此同时写入，客户端读哪套都能取到值。
+        struct.pack_into("<fff", p, 28, ax, ay, az)
+        struct.pack_into("<fff", p, 40, gp, gy, gr)
+
         return dsu_build(self._server_id, DSUS_MSG_DATA, bytes(p))
 
     def stop(self):
@@ -1208,13 +1216,24 @@ def get_lan_ip() -> str:
 def get_all_lan_ips() -> list:
     """列出所有可能的局域网 IPv4（多网卡时给用户参考）"""
     ips = []
-    try:
-        for info in socket.getaddrinfo(socket.gethostname(), None, socket.AF_INET):
-            ip = info[4][0]
-            if ip not in ips and not ip.startswith("127."):
-                ips.append(ip)
-    except Exception:
-        pass
+    # socket.getaddrinfo(主机名) 在部分 Windows 上会卡几十秒（DNS 超时），
+    # 之前它把 main() 堵在这里，导致后面的状态监控循环根本没启动、日志里
+    # 一条 [状态] 都没有。放进后台线程，最多等 1 秒，拿不到就跳过。
+    found = []
+
+    def _collect():
+        try:
+            for info in socket.getaddrinfo(socket.gethostname(), None, socket.AF_INET):
+                found.append(info[4][0])
+        except Exception:
+            pass
+
+    t = threading.Thread(target=_collect, daemon=True, name="LANIP")
+    t.start()
+    t.join(1.0)
+    for ip in found:
+        if ip not in ips and not ip.startswith("127."):
+            ips.append(ip)
     # 把默认路由网卡的 IP 提到最前面（VPN/虚拟网卡常有多个地址）
     primary = get_lan_ip()
     if primary and not primary.startswith("127."):
