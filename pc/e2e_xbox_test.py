@@ -93,18 +93,19 @@ def hold_and_sample(x, y, bit, hold=0.45, samples=5):
     return best, after, trig_max
 
 
+# 坐标 = 设计坐标 × 4/3（2800×1260 屏幕上设计画布 2100×900 等比缩放），y 再 +30（竖直居中留白）
 KEYS = [
-    ("A", 2113, 640, 0x1000),
-    ("B", 2314, 495, 0x2000),
-    ("X", 1918, 483, 0x4000),
-    ("Y", 2115, 287, 0x8000),
-    ("LB", 602, 115, 0x0100),
-    ("RB", 2197, 115, 0x0200),
-    ("VIEW/BACK", 1214, 245, 0x0020),
-    ("MENU/START", 1591, 246, 0x0010),
-    ("GUIDE", 1402, 202, 0x0400),
-    ("D-UP", 332, 850, 0x0001),
-    ("D-LEFT", 220, 962, 0x0004),
+    ("A", 2115, 729, 0x1000),
+    ("B", 2317, 529, 0x2000),
+    ("X", 1913, 529, 0x4000),
+    ("Y", 2113, 329, 0x8000),
+    ("LB", 603, 102, 0x0100),
+    ("RB", 2197, 102, 0x0200),
+    ("VIEW/BACK", 1200, 259, 0x0020),
+    ("MENU/START", 1600, 259, 0x0010),
+    ("GUIDE", 1400, 201, 0x0400),
+    ("D-UP", 400, 869, 0x0001),
+    ("D-LEFT", 250, 1019, 0x0004),
 ]
 
 
@@ -131,14 +132,14 @@ def main():
               + ("" if released else "   <-- 松开后未复位"))
 
     # 模拟扳机：按住 RT 看中间值
-    adb("input", "motionevent", "DOWN", "2600", "115")
+    adb("input", "motionevent", "DOWN", "2600", "102")
     vals = []
     for _ in range(8):
         time.sleep(0.06)
         g = xinput_get()
         if g:
             vals.append(g.bRightTrigger)
-    adb("input", "motionevent", "UP", "2600", "115")
+    adb("input", "motionevent", "UP", "2600", "102")
     print(f"[RT] 采样: {vals}")
     if any(0 < v < 255 for v in vals):
         ok += 1
@@ -146,14 +147,14 @@ def main():
         bad.append("RT-analog")
     time.sleep(0.3)
 
-    adb("input", "motionevent", "DOWN", "200", "115")
+    adb("input", "motionevent", "DOWN", "200", "102")
     vals = []
     for _ in range(8):
         time.sleep(0.06)
         g = xinput_get()
         if g:
             vals.append(g.bLeftTrigger)
-    adb("input", "motionevent", "UP", "200", "115")
+    adb("input", "motionevent", "UP", "200", "102")
     print(f"[LT] 采样: {vals}")
     if any(0 < v < 255 for v in vals):
         ok += 1
@@ -162,13 +163,13 @@ def main():
     time.sleep(0.3)
 
     # 左摇杆上推
-    adb("input", "motionevent", "DOWN", "286", "530")
+    adb("input", "motionevent", "DOWN", "389", "570")
     time.sleep(0.15)
-    adb("input", "motionevent", "MOVE", "286", "330")
+    adb("input", "motionevent", "MOVE", "389", "430")
     time.sleep(0.35)
     g = xinput_get()
     print(f"[L-STICK] 上推: {describe(g)}")
-    adb("input", "motionevent", "UP", "286", "330")
+    adb("input", "motionevent", "UP", "389", "430")
     if g and g.sThumbLY > 8000:
         ok += 1
     else:
@@ -176,13 +177,13 @@ def main():
     time.sleep(0.3)
 
     # 右摇杆右推（体感已解耦，R 摇杆应只受触摸控制）
-    adb("input", "motionevent", "DOWN", "2469", "1001")
+    adb("input", "motionevent", "DOWN", "2469", "1003")
     time.sleep(0.15)
-    adb("input", "motionevent", "MOVE", "2669", "1001")
+    adb("input", "motionevent", "MOVE", "2649", "1003")
     time.sleep(0.35)
     g = xinput_get()
     print(f"[R-STICK] 右推: {describe(g)}")
-    adb("input", "motionevent", "UP", "2669", "1001")
+    adb("input", "motionevent", "UP", "2649", "1003")
     if g and g.sThumbRX > 8000:
         ok += 1
     else:

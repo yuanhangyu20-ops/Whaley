@@ -53,7 +53,8 @@ fun Joystick(
     val dragThreshold = with(density) { 9.dp.toPx() }
 
     var center by remember { mutableStateOf(Offset.Zero) }
-    var sunk by remember { mutableStateOf(false) }
+    // 按住期间为真：用来让蘑菇头「压下去」——变暗、缩小、**去掉高光圆**
+    var held by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
 
     val fill = if (isDark) Color.White.copy(alpha = 0.06f) else Color.Black.copy(alpha = 0.05f)
@@ -89,12 +90,14 @@ fun Joystick(
                                     downPos = change.position
                                     downTime = System.currentTimeMillis()
                                     moved = false
+                                    held = true
                                     change.consume()
                                 }
                             } else if (change.id == current) {
                                 if (change.pressed) {
                                     if ((change.position - downPos).getDistance() > dragThreshold) {
                                         moved = true
+                                        held = false
                                     }
                                     if (moved) {
                                         val delta = change.position - center
@@ -108,17 +111,13 @@ fun Joystick(
                                     val heldMs = System.currentTimeMillis() - downTime
                                     val isTap = !moved && heldMs < 260
                                     tracked = null
+                                    held = false
                                     onChange(Offset.Zero)
                                     change.consume()
 
                                     if (isTap) {
-                                        // 下压 L3/R3：短脉冲 + 视觉下沉
-                                        sunk = true
+                                        // 下压 L3/R3：只发按键，视觉下沉在按住期间已经表现过了
                                         onL3()
-                                        scope.launch {
-                                            delay(110)
-                                            sunk = false
-                                        }
                                     }
                                 }
                             }
@@ -151,13 +150,14 @@ fun Joystick(
 
         // ── 蘑菇头 ──
         val head = Offset(c.x + value.x * maxR, c.y - value.y * maxR)
-        val scale = if (sunk) 0.88f else 1f
+        val scale = if (held) 0.88f else 1f
         val r = knobR * scale
+        val bodyColor = if (held) knobColor.copy(alpha = 0.72f) else knobColor
 
         // 阴影
         drawCircle(shadowColor, radius = r * 1.06f, center = head + Offset(0f, 3.dp.toPx()))
         // 主体
-        drawCircle(knobColor, radius = r, center = head)
+        drawCircle(bodyColor, radius = r, center = head)
         // 同心圆纹理
         for (i in 1..3) {
             drawCircle(
@@ -167,12 +167,14 @@ fun Joystick(
                 style = Stroke(1.dp.toPx())
             )
         }
-        // 左上高光
-        drawCircle(
-            Color.White.copy(alpha = 0.16f),
-            radius = r * 0.42f,
-            center = head + Offset(-r * 0.30f, -r * 0.30f)
-        )
+        // 左上高光：按住（L3/R3 点按或拖动）时消失，和 ABXY 按下的表现一致
+        if (!held) {
+            drawCircle(
+                Color.White.copy(alpha = 0.16f),
+                radius = r * 0.42f,
+                center = head + Offset(-r * 0.30f, -r * 0.30f)
+            )
+        }
         // 外描边
         drawCircle(knobBorder, radius = r, center = head, style = Stroke(1.5.dp.toPx()))
     }

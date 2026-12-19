@@ -48,7 +48,7 @@ data class KeyBox(
 object GamepadLayout {
 
     private const val PREFS = "wifipad_layout"
-    private const val SP_KEY = "layout_v2"
+    private const val SP_KEY = "layout_v3"
     const val MIN_SCALE = 0.6f
     const val MAX_SCALE = 1.8f
     const val MAX_ROT = 60f
@@ -78,20 +78,20 @@ object GamepadLayout {
      */
     val default: Map<PadKey, KeyBox> = mapOf(
         // 顶部：LT / LB …… RB / RT
-        PadKey.LT to KeyBox(150f / DESIGN_W, 66f / DESIGN_H),
-        PadKey.LB to KeyBox(452f / DESIGN_W, 66f / DESIGN_H),
-        PadKey.RB to KeyBox(1648f / DESIGN_W, 66f / DESIGN_H),
-        PadKey.RT to KeyBox(1950f / DESIGN_W, 66f / DESIGN_H),
+        PadKey.LT to KeyBox(150f / DESIGN_W, 54f / DESIGN_H),
+        PadKey.LB to KeyBox(452f / DESIGN_W, 54f / DESIGN_H),
+        PadKey.RB to KeyBox(1648f / DESIGN_W, 54f / DESIGN_H),
+        PadKey.RT to KeyBox(1950f / DESIGN_W, 54f / DESIGN_H),
 
         // 左下：摇杆 + 十字
-        PadKey.LSTICK to KeyBox(215f / DESIGN_W, 405f / DESIGN_H),
-        PadKey.DPAD to KeyBox(258f / DESIGN_W, 742f / DESIGN_H),
+        PadKey.LSTICK to KeyBox(292f / DESIGN_W, 405f / DESIGN_H),
+        PadKey.DPAD to KeyBox(300f / DESIGN_W, 742f / DESIGN_H),
 
         // 右侧 ABXY 菱形（间距 150，正菱形）
-        PadKey.Y to KeyBox(1585f / DESIGN_W, 180f / DESIGN_H),
-        PadKey.X to KeyBox(1435f / DESIGN_W, 330f / DESIGN_H),
-        PadKey.B to KeyBox(1735f / DESIGN_W, 330f / DESIGN_H),
-        PadKey.A to KeyBox(1585f / DESIGN_W, 480f / DESIGN_H),
+        PadKey.Y to KeyBox(1585f / DESIGN_W, 224f / DESIGN_H),
+        PadKey.X to KeyBox(1435f / DESIGN_W, 374f / DESIGN_H),
+        PadKey.B to KeyBox(1738f / DESIGN_W, 374f / DESIGN_H),
+        PadKey.A to KeyBox(1586f / DESIGN_W, 524f / DESIGN_H),
 
         // 右下：右摇杆
         PadKey.RSTICK to KeyBox(1852f / DESIGN_W, 730f / DESIGN_H),

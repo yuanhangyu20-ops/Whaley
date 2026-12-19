@@ -112,7 +112,8 @@ fun WifiPadApp() {
     LaunchedEffect(ipText, portText) {
         prefs.edit().putString("ip", ipText).putString("port", portText).apply()
     }
-    var sending by remember { mutableStateOf(false) }
+    // 记住上次是否在发送：重开 App / 重装后自动恢复，省得每次手动点「开始连接」
+    var sending by remember { mutableStateOf(prefs.getBoolean("sending", false)) }
     var statusText by remember { mutableStateOf("待连接") }
     var pps by remember { mutableIntStateOf(0) }
 
@@ -122,6 +123,10 @@ fun WifiPadApp() {
     }
     LaunchedEffect(motionEnabled) {
         prefs.edit().putBoolean("motion", motionEnabled).apply()
+    }
+
+    LaunchedEffect(sending) {
+        prefs.edit().putBoolean("sending", sending).apply()
     }
 
     // ── 输出模式：Xbox 360 / PS4 / Switch（持久化）──
