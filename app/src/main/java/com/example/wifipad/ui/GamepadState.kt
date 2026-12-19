@@ -119,7 +119,36 @@ class GamepadState {
     var netGuide = false
         private set
 
+    /**
+     * 布局编辑模式锁：锁住时任何按键/摇杆/扳机都不会生效，
+     * 保证拖动按键时不会把输入发给游戏。
+     *
+     * 加锁时会主动清空所有按下状态，避免进入编辑前正按着的键卡住。
+     */
+    @Volatile
+    var locked: Boolean = false
+        set(value) {
+            field = value
+            if (!value) return
+            pressed.clear()
+            buttonMask.set(0)
+            netGuide = false
+            stickX = 0f
+            stickY = 0f
+            netStickX = 0f
+            netStickY = 0f
+            rStickX = 0f
+            rStickY = 0f
+            netRStickX = 0f
+            netRStickY = 0f
+            lTrigger = 0f
+            rTrigger = 0f
+            netLTrigger = 0f
+            netRTrigger = 0f
+        }
+
     fun setStick(x: Float, y: Float) {
+        if (locked) return
         stickX = x
         stickY = y
         netStickX = x
@@ -127,6 +156,7 @@ class GamepadState {
     }
 
     fun setRightStick(x: Float, y: Float) {
+        if (locked) return
         rStickX = x
         rStickY = y
         netRStickX = x
@@ -134,16 +164,19 @@ class GamepadState {
     }
 
     fun updateLTrigger(value: Float) {
+        if (locked) return
         lTrigger = value
         netLTrigger = value
     }
 
     fun updateRTrigger(value: Float) {
+        if (locked) return
         rTrigger = value
         netRTrigger = value
     }
 
     fun press(id: Int) {
+        if (locked) return
         if (!pressed.contains(id)) pressed.add(id)
         if (id == Btn.GUIDE) {
             netGuide = true
@@ -154,6 +187,7 @@ class GamepadState {
     }
 
     fun release(id: Int) {
+        // 注意：release 不因 locked 提前返回，避免锁定时残留按下状态
         pressed.remove(id)
         if (id == Btn.GUIDE) {
             netGuide = false

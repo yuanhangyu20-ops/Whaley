@@ -3,6 +3,7 @@ package com.example.wifipad.ui.components
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.fillMaxSize
@@ -19,6 +20,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
@@ -92,6 +94,7 @@ fun XboxGamepad(
             return Modifier
                 .offset(x = maxWidth * b.cx - w / 2, y = maxHeight * b.cy - h / 2)
                 .size(w, h)
+                .graphicsLayer { rotationZ = b.rot }
                 .pointerInput(editMode, key) {
                     if (!editMode) return@pointerInput
                     detectDragGestures(
@@ -101,6 +104,10 @@ fun XboxGamepad(
                             onMove(key, drag.x / wPx, drag.y / hPx)
                         }
                     )
+                }
+                .pointerInput(editMode, key) {
+                    if (!editMode) return@pointerInput
+                    detectTapGestures { onSelect(key) }
                 }
         }
 

@@ -57,7 +57,7 @@ APP_MAGIC = b"WP"
 APP_VERSION = 3
 
 # 程序版本（GUI 标题与 --version 使用）
-__version__ = "1.5.0"
+__version__ = "1.5.1"
 APP_PACKET_SIZE = APP_PACKET.size
 APP_PACKET_SIZE_V2 = APP_PACKET_V2.size
 
@@ -509,6 +509,17 @@ class PadOutput:
         with self._lock:
             self._pad = pad
             self.mode = mode
+        # 新建的虚拟手柄在收到第一帧**非零**报文前，驱动会返回一组未初始化的
+        # 摇杆偏移（实测 X360 为 LX=-3356 LY=-1869 RX=-3255 RY=-848），而
+        # ViGEm 会丢弃全零报文，所以先用一次极小扰动打破，再推全零复位；
+        # 否则热切换模式后，游戏会看到摇杆自己偏了一点。
+        self.update({"buttons": 0, "lt": 0.0, "rt": 0.0,
+                     "lx": 0.0, "ly": -0.02, "rx": 0.0, "ry": 0.0,
+                     "guide": False})
+        time.sleep(0.02)
+        self.update({"buttons": 0, "lt": 0.0, "rt": 0.0,
+                     "lx": 0.0, "ly": 0.0, "rx": 0.0, "ry": 0.0,
+                     "guide": False})
         return True
 
     def update(self, s: dict) -> int:

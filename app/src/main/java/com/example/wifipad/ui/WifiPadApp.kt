@@ -68,6 +68,7 @@ import com.example.wifipad.net.Protocol
 import com.example.wifipad.net.UdpSender
 import com.example.wifipad.sensor.MotionController
 import com.example.wifipad.ui.components.GamepadLayout
+import com.example.wifipad.ui.components.KeyBox
 import com.example.wifipad.ui.components.PadKey
 import com.example.wifipad.ui.components.XboxGamepad
 import com.example.wifipad.ui.theme.WifiPadTheme
@@ -141,12 +142,23 @@ fun WifiPadApp() {
     var editMode by remember { mutableStateOf(false) }
     var selectedKey by remember { mutableStateOf<PadKey?>(null) }
     var showResetConfirm by remember { mutableStateOf(false) }
+    // 进入编辑前的快照：点「取消」原样退回
+    var editSnapshot by remember { mutableStateOf<Map<PadKey, KeyBox>>(emptyMap()) }
 
     fun adjustScale(delta: Float) {
         val key = selectedKey ?: return
         val b = layout[key] ?: GamepadLayout.default.getValue(key)
         layout = layout + (key to b.copy(scale = GamepadLayout.clampScale(b.scale + delta)))
     }
+
+    fun adjustRot(delta: Float) {
+        val key = selectedKey ?: return
+        val b = layout[key] ?: GamepadLayout.default.getValue(key)
+        layout = layout + (key to b.copy(rot = GamepadLayout.clampRot(b.rot + delta)))
+    }
+
+    // 编辑模式下锁住输入：拖动按键时不会把按键发给游戏
+    LaunchedEffect(editMode) { state.locked = editMode }
 
     // 设备没有陀螺仪时强制关闭体感，避免开关处于「开」却永远无数据
     LaunchedEffect(motion.available) {
@@ -255,6 +267,7 @@ fun WifiPadApp() {
                             outMode = outMode,
                             onOutModeChange = { outMode = it },
                             onEditLayout = {
+                                editSnapshot = layout
                                 selectedKey = null
                                 editMode = true
                                 scope.launch { drawerState.close() }
@@ -290,10 +303,12 @@ fun WifiPadApp() {
                             onSelect = { selectedKey = it },
                             onMove = { key, dx, dy ->
                                 val b = layout[key] ?: GamepadLayout.default.getValue(key)
-                                layout = layout + (key to b.copy(
-                                    cx = (b.cx + dx).coerceIn(0.02f, 0.98f),
-                                    cy = (b.cy + dy).coerceIn(0.02f, 0.98f)
-                                ))
+                                val nx = (b.cx + dx).coerceIn(0.02f, 0.98f)
+                                val ny = (b.cy + dy).coerceIn(0.02f, 0.98f)
+                                // 与别的按键重叠就不落地，相当于「推不动」，避免互相遮挡
+                                if (!GamepadLayout.overlaps(layout, key, nx, ny)) {
+                                    layout = layout + (key to b.copy(cx = nx, cy = ny))
+                                }
                             }
                         )
 
@@ -330,10 +345,24 @@ fun WifiPadApp() {
                                     enabled = selectedKey != null
                                 ) { Text("放大") }
                                 TextButton(onClick = { showResetConfirm = true }) { Text("重置") }
+                                TextButton(
+                                    onClick = { adjustRot(-10f) },
+                                    enabled = selectedKey != null
+                                ) { Text("◁ 转") }
+                                TextButton(
+                                    onClick = { adjustRot(+10f) },
+                                    enabled = selectedKey != null
+                                ) { Text("转 ▷") }
                                 TextButton(onClick = {
                                     GamepadLayout.save(context, layout)
+                                    selectedKey = null
                                     editMode = false
                                 }) { Text("完成") }
+                                TextButton(onClick = {
+                                    if (editSnapshot.isNotEmpty()) layout = editSnapshot
+                                    selectedKey = null
+                                    editMode = false
+                                }) { Text("取消") }
                             }
                         } else {
                             // 唤出抽屉的小齿轮（挪到底部中央，让开 Guide 键）

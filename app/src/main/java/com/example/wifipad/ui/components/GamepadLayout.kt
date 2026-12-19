@@ -30,11 +30,13 @@ enum class PadKey(val id: String, val label: String) {
     }
 }
 
-/** 单个按键的位置与大小（归一化） */
+/** 单个按键的位置、大小与旋转角度（归一化坐标 + 角度） */
 data class KeyBox(
     val cx: Float,
     val cy: Float,
-    val scale: Float = 1f
+    val scale: Float = 1f,
+    /** 绕自身中心旋转的角度（度），默认 0，方便斜着摆扳机/肩键 */
+    val rot: Float = 0f
 )
 
 /**
@@ -49,6 +51,7 @@ object GamepadLayout {
     private const val SP_KEY = "layout_v1"
     const val MIN_SCALE = 0.6f
     const val MAX_SCALE = 1.8f
+    const val MAX_ROT = 60f
 
     /** 横向握持下的默认布局（左右对称，贴近 Xbox 无线手柄） */
     val default: Map<PadKey, KeyBox> = mapOf(
@@ -76,6 +79,47 @@ object GamepadLayout {
     fun clampScale(s: Float): Float =
         if (s.isNaN()) 1f else s.coerceIn(MIN_SCALE, MAX_SCALE)
 
+    fun clampRot(r: Float): Float =
+        if (r.isNaN()) 0f else r.coerceIn(-MAX_ROT, MAX_ROT)
+
+    /**
+     * 每个按键的大致半径（归一化，相对屏幕短边），用于拖动时防止互相盖住。
+     * 数值取基准尺寸的一半再略放大一点，允许贴得很近但不允许重叠。
+     */
+    fun radiusOf(key: PadKey, box: KeyBox): Float {
+        val base = when (key) {
+            PadKey.LSTICK, PadKey.RSTICK, PadKey.DPAD -> 0.088f
+            PadKey.Y, PadKey.X, PadKey.B, PadKey.A -> 0.058f
+            PadKey.VIEW, PadKey.MENU, PadKey.GUIDE -> 0.040f
+            PadKey.LT, PadKey.RT, PadKey.LB, PadKey.RB -> 0.075f
+        }
+        return base * box.scale
+    }
+
+    /**
+     * 把 [key] 移到 (cx, cy) 会不会和别的按键重叠。
+     * 阈值用 0.72 倍半径和，留出一点视觉间隙又不至于太严格。
+     */
+    fun overlaps(
+        layout: Map<PadKey, KeyBox>,
+        key: PadKey,
+        cx: Float,
+        cy: Float
+    ): Boolean {
+        val self = layout[key] ?: default.getValue(key)
+        val r1 = radiusOf(key, self)
+        for ((other, ob) in layout) {
+            if (other == key) continue
+            val dx = cx - ob.cx
+            val dy = cy - ob.cy
+            val r2 = radiusOf(other, ob)
+            if (dx * dx + dy * dy < (0.72f * (r1 + r2)) * (0.72f * (r1 + r2))) {
+                return true
+            }
+        }
+        return false
+    }
+
     fun load(context: Context): Map<PadKey, KeyBox> {
         val raw = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
             .getString(SP_KEY, null) ?: return default
@@ -88,11 +132,13 @@ object GamepadLayout {
                 val cx = o.optDouble("x", default.getValue(key).cx.toDouble()).toFloat()
                 val cy = o.optDouble("y", default.getValue(key).cy.toDouble()).toFloat()
                 val sc = o.optDouble("s", 1.0).toFloat()
+                val rt = o.optDouble("r", 0.0).toFloat()
                 if (cx.isNaN() || cy.isNaN()) continue
                 out[key] = KeyBox(
                     cx.coerceIn(0f, 1f),
                     cy.coerceIn(0f, 1f),
-                    clampScale(sc)
+                    clampScale(sc),
+                    clampRot(rt)
                 )
             }
             out
@@ -111,6 +157,7 @@ object GamepadLayout {
                         .put("x", box.cx.toDouble())
                         .put("y", box.cy.toDouble())
                         .put("s", box.scale.toDouble())
+                        .put("r", box.rot.toDouble())
                 )
             }
             val root = JSONObject().put("version", 1).put("items", items)
