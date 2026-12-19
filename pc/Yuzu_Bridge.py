@@ -1819,7 +1819,68 @@ class BridgeService:
         }
 
 
+_INSTANCE_MUTEX: list = []
+
+
+def acquire_single_instance(name: str = "Local\\Whaley-Bridge-Single") -> bool:
+    """用命名互斥体保证全机只有一个桥接实例。
+
+    两个实例会同时绑定同一个 UDP 端口（Windows 允许 UDP 重复 bind），
+    数据包只会投给其中一个，另一个窗口就永远显示「手机离线」。
+    """
+    if _INSTANCE_MUTEX:          # 本进程已经持有
+        return True
+    try:
+        kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        kernel32.CreateMutexW.restype = wintypes.HANDLE
+        kernel32.CreateMutexW.argtypes = [wintypes.LPVOID, wintypes.BOOL, wintypes.LPCWSTR]
+        handle = kernel32.CreateMutexW(None, wintypes.BOOL(False), name)
+        if not handle:
+            return True          # 拿不到互斥体就放行，别把用户挡在门外
+        if ctypes.get_last_error() == 183:      # ERROR_ALREADY_EXISTS
+            kernel32.CloseHandle(handle)
+            return False
+        _INSTANCE_MUTEX.append(handle)          # 持有到进程退出
+        return True
+    except Exception:
+        return True
+
+
+def warn_already_running() -> None:
+    """已经把运行中的窗口提到前台，直接退出——不再弹模态框阻塞进程。"""
+    print("[提示] 已经有一个桥接在运行，已把它切到前台，本次启动退出")
+    focus_existing_window("鲸小游 · 手柄桥接")
+
+
+def focus_existing_window(title: str) -> bool:
+    """找到标题匹配的顶层窗口，恢复并置前。"""
+    try:
+        user32 = ctypes.windll.user32
+        found = []
+
+        @ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+        def _enum(hwnd, _lparam):
+            buf = ctypes.create_unicode_buffer(256)
+            user32.GetWindowTextW(hwnd, buf, 256)
+            if title in buf.value and user32.IsWindowVisible(hwnd):
+                found.append(hwnd)
+            return True
+
+        user32.EnumWindows(_enum, 0)
+        if not found:
+            return False
+        hwnd = found[0]
+        user32.ShowWindow(hwnd, 9)          # SW_RESTORE
+        user32.SetForegroundWindow(hwnd)
+        return True
+    except Exception:
+        return False
+
+
 def main() -> int:
+    if not acquire_single_instance():
+        warn_already_running()
+        return 0
     ap = argparse.ArgumentParser(
         description="WifiPad → Yuzu 综合桥接（虚拟手柄 + DSU 体感）",
         formatter_class=argparse.RawDescriptionHelpFormatter,
@@ -1971,6 +2032,9 @@ def main() -> int:
 
 def main_gui() -> int:
     """图形界面模式（默认）。没有 tkinter 时自动退回命令行。"""
+    if not acquire_single_instance():
+        warn_already_running()
+        return 0
     _install_log_file()
     try:
         from gui import BridgeGUI
