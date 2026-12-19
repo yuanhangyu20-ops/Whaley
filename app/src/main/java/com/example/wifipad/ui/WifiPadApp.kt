@@ -170,15 +170,16 @@ fun WifiPadApp() {
                     // 体感只通过 gx/gy/gz + ax/ay/az 字段发送，由 PC 端走 DSU。
                     rx = state.netRStickX,
                     ry = state.netRStickY,
-                    // 体感：发送**原始**传感器值（rad/s 与 m/s²）。
-                    // 不在手机端做低通滤波 —— Yuzu 的 DSU 客户端自身有融合滤波，
-                    // 双重滤波会让倾斜幅度变浅、反应延迟、动一下就停。
-                    gx = motion.rawGx,
-                    gy = motion.rawGy,
-                    gz = motion.rawGz,
-                    ax = motion.rawAx,
-                    ay = motion.rawAy,
-                    az = motion.rawAz,
+                    // 体感：发送**已完成 DSU 换算**的值（单位 deg/s 与 g，
+                    // 轴向已转成 Switch Pro / Cemuhook 约定）。
+                    // 公式迁移自 DSUController v3.2.5 反编译结果，
+                    // PC 端看到 FLAG_MT_DSU 就原样透传，不再二次换算/转向。
+                    gx = motion.dsuGx,
+                    gy = motion.dsuGy,
+                    gz = motion.dsuGz,
+                    ax = motion.dsuAx,
+                    ay = motion.dsuAy,
+                    az = motion.dsuAz,
                     // 相对姿态四元数：PC 端用它做姿态锚定，抑制积分漂移
                     qx = motion.qx,
                     qy = motion.qy,

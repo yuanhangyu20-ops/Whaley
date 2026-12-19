@@ -78,6 +78,28 @@ class MotionController(private val context: Context) : SensorEventListener {
     var gy by mutableFloatStateOf(0f); private set
     var gz by mutableFloatStateOf(0f); private set
 
+    // ── DSU 就绪值：直接把 DSUController 的换算公式搬到采集端 ──
+    //
+    // 迁移自 DSUController（com.dsucontroller v3.2.5）反编译得到的管线：
+    //   Android 预处理   x / -9.80665          （m/s² → g，并整体取反）
+    //   adjustAccelerometerData  (x, z, -y)
+    //   adjustGyroscopeData      (x, -z, y) * 180/π
+    // 合成后：
+    //   accel = (-ax, -az, +ay) / 9.80665     单位 g
+    //   gyro  = ( gx, -gz, +gy) * 57.29578    单位 deg/s
+    // 平放自检：Android 平放 (0,0,9.81) → (0, -1, 0)，与实测 DSU 包一致。
+    //
+    // 输入的是**屏幕坐标系**的值（已做横屏补偿），所以横屏握持时方向正确。
+    /** DSU 约定的加速度，单位 g，顺序已转为 Switch Pro / Cemuhook */
+    var dsuAx by mutableFloatStateOf(0f); private set
+    var dsuAy by mutableFloatStateOf(0f); private set
+    var dsuAz by mutableFloatStateOf(0f); private set
+
+    /** DSU 约定的角速度，单位 deg/s，顺序已转为 Switch Pro / Cemuhook */
+    var dsuGx by mutableFloatStateOf(0f); private set
+    var dsuGy by mutableFloatStateOf(0f); private set
+    var dsuGz by mutableFloatStateOf(0f); private set
+
     /** 体感映射出的右摇杆，范围 [-1, 1]（当前不叠加到 R-Stick） */
     var rStickX by mutableFloatStateOf(0f); private set
     var rStickY by mutableFloatStateOf(0f); private set
@@ -110,8 +132,9 @@ class MotionController(private val context: Context) : SensorEventListener {
      */
     private fun safeRegister(sensor: Sensor?) {
         val s = sensor ?: return
-        for (rate in intArrayOf(SensorManager.SENSOR_DELAY_FASTEST,
-                                SensorManager.SENSOR_DELAY_GAME)) {
+        // 首选 60Hz（16667µs）：与 PC 端 DSU 推送节奏一致，不丢帧也不重复。
+        // 其次 30Hz（30000µs，与 DSUController 原生设置相同），最后 GAME。
+        for (rate in intArrayOf(16667, 30000, SensorManager.SENSOR_DELAY_GAME)) {
             try {
                 if (sensorManager.registerListener(this, s, rate)) return
             } catch (e: SecurityException) {
@@ -148,6 +171,10 @@ class MotionController(private val context: Context) : SensorEventListener {
                 rawAx = x
                 rawAy = y
                 rawAz = z
+                // DSU 换算（accel）：(-x, -z, +y) / g
+                dsuAx = -x / STANDARD_GRAVITY
+                dsuAy = -z / STANDARD_GRAVITY
+                dsuAz = y / STANDARD_GRAVITY
                 ax = lowPass(ax, rawAx)
                 ay = lowPass(ay, rawAy)
                 az = lowPass(az, rawAz)
@@ -160,6 +187,10 @@ class MotionController(private val context: Context) : SensorEventListener {
                 rawGx = x
                 rawGy = y
                 rawGz = z
+                // DSU 换算（gyro）：(+x, -z, +y) rad/s → deg/s
+                dsuGx = x * RAD_TO_DEG
+                dsuGy = -z * RAD_TO_DEG
+                dsuGz = y * RAD_TO_DEG
                 gx = lowPass(gx, rawGx)
                 gy = lowPass(gy, rawGy)
                 gz = lowPass(gz, rawGz)
@@ -243,6 +274,12 @@ class MotionController(private val context: Context) : SensorEventListener {
     private companion object {
         /** sin(45°) = cos(45°) = √2/2 */
         const val HALF_SQRT2 = 0.70710677f
+
+        /** 标准重力加速度，用于 m/s² → g */
+        const val STANDARD_GRAVITY = 9.80665f
+
+        /** 弧度转角度 180/π */
+        const val RAD_TO_DEG = 57.29578f
     }
 
     /**

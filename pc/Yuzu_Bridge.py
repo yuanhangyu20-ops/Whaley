@@ -82,6 +82,7 @@ B_MENU = 1 << 15
 # flags 位（与手机端 Protocol.kt 一致）
 FLAG_MODE_SWITCH = 1 << 0   # 1 = Switch 交叉映射, 0 = Xbox 直接映射
 FLAG_MOTION = 1 << 1        # 1 = 本帧体感有效
+FLAG_MT_DSU = 1 << 2        # 1 = 传感器字段已是 DSU 最终值（deg/s + g，Switch 轴向）
 
 BTN_NAMES = {
     B_A: "A", B_B: "B", B_X: "X", B_Y: "Y",
@@ -311,6 +312,9 @@ class SharedState:
         self.packets = 0
         self.switch_mode = True      # 由手机 flags 更新
         self.motion_enabled = True   # 由手机 flags 更新
+        # 手机已把体感算成 DSU 最终值（deg/s + g，Switch 轴向）时必须原样透传。
+        # 忘了把这个字段存进 state 会让锚定重新生效，把真实转动抵消掉。
+        self.mt_dsu = False          # 由手机 flags 更新
         self.qx = 0.0                # 手机相对姿态四元数
         self.qy = 0.0
         self.qz = 0.0
@@ -335,6 +339,7 @@ class SharedState:
             self.seq = pkt["seq"]
             self.switch_mode = pkt.get("switch_mode", True)
             self.motion_enabled = pkt.get("motion_enabled", True)
+            self.mt_dsu = pkt.get("mt_dsu", False)
             self.qx = pkt.get("qx", 0.0)
             self.qy = pkt.get("qy", 0.0)
             self.qz = pkt.get("qz", 0.0)
@@ -357,6 +362,7 @@ class SharedState:
                 "packets": self.packets,
                 "switch_mode": self.switch_mode,
                 "motion_enabled": self.motion_enabled,
+                "mt_dsu": self.mt_dsu,
                 "qx": self.qx, "qy": self.qy,
                 "qz": self.qz, "qw": self.qw,
                 "has_quat": self.has_quat,
@@ -798,6 +804,7 @@ class DSUServer(threading.Thread):
 
         # ── 姿态锚定（在手机坐标系里做，最后才转到 DSU 坐标系）──
         gx_r, gy_r, gz_r = s["gx"], s["gy"], s["gz"]
+        mt_dsu = bool(s.get("mt_dsu"))
         anchored = False
         if idle:
             # 心跳帧：角速度清零。加速度保留最后值，让客户端冻结在当前姿态
@@ -805,7 +812,12 @@ class DSUServer(threading.Thread):
             gx_r = gy_r = gz_r = 0.0
             if s["ax"] == 0.0 and s["ay"] == 0.0 and s["az"] == 0.0:
                 s = dict(s)
-                s["az"] = GRAVITY
+                s["az"] = 1.0 if mt_dsu else GRAVITY
+        elif mt_dsu:
+            # 透传模式：手机已给出 DSU 最终值（deg/s + g + Switch 轴向）。
+            # 姿态锚定必须跳过 —— 它的修正量是加到陀螺仪上的，
+            # 会在真实转动时反向拉扯，表现为「转一下就停、幅度被吃掉」。
+            pass
         elif self.anchor_enabled and s.get("motion_enabled") and s.get("has_quat"):
             self.anchor.push_ref((s["qx"], s["qy"], s["qz"], s["qw"]))
             (gx_r, gy_r, gz_r), anchored = self.anchor.correct(
@@ -814,27 +826,32 @@ class DSUServer(threading.Thread):
             # 手机停止上报姿态：复位，避免用陈旧参考继续拉扯
             self.anchor.reset()
 
-        # ── 单位换算：m/s² → g，rad/s → deg/s ──
-        mx = s["ax"] / GRAVITY      # 手机坐标：X 右
-        my = s["ay"] / GRAVITY      #           Y 上
-        mz = s["az"] / GRAVITY      #           Z 屏幕外
-        mgx = gx_r * RAD2DEG        # 绕 X（前后倾）
-        mgy = gy_r * RAD2DEG        # 绕 Y（左右转）
-        mgz = gz_r * RAD2DEG        # 绕 Z（屏幕内旋转）
+        if mt_dsu:
+            # 原样透传（顺序即 DSU 的 (X, Y, Z)）
+            ax, ay, az = s["ax"], s["ay"], s["az"]
+            gp, gy, gr = gx_r, gy_r, gz_r          # 已是 deg/s
+        else:
+            # ── 单位换算：m/s² → g，rad/s → deg/s ──
+            mx = s["ax"] / GRAVITY      # 手机坐标：X 右
+            my = s["ay"] / GRAVITY      #           Y 上
+            mz = s["az"] / GRAVITY      #           Z 屏幕外
+            mgx = gx_r * RAD2DEG        # 绕 X（前后倾）
+            mgy = gy_r * RAD2DEG        # 绕 Y（左右转）
+            mgz = gz_r * RAD2DEG        # 绕 Z（屏幕内旋转）
 
-        # ── 坐标系转换：手机 → DSU/Switch Pro Controller ──
-        # PadTest 验证的 DSU 约定（见 PhoneGyro docs/motion-pipeline §7）：
-        #   平放时 AccY = -1g，即 Y 轴指向重力方向
-        # 手机平放时 mz = +1g（Z 朝上），所以 DSU 的 Y 取 -mz。
-        # 再叠加上 DSU 客户端的符号修正：RotY 取反、AccX 取反、AccZ 取反，
-        # 否则会出现偏航镜像、保持倾斜时角度缓慢回爬。
-        ax = -mx                    # AccX 取反
-        ay = -mz                    # 重力 -> Y 轴，平放得 -1g
-        az = -my                    # AccZ 取反（原 Y 轴）
+            # ── 坐标系转换：手机 → DSU/Switch Pro Controller ──
+            # PadTest 验证的 DSU 约定（见 PhoneGyro docs/motion-pipeline §7）：
+            #   平放时 AccY = -1g，即 Y 轴指向重力方向
+            # 手机平放时 mz = +1g（Z 朝上），所以 DSU 的 Y 取 -mz。
+            # 再叠加上 DSU 客户端的符号修正：RotY 取反、AccX 取反、AccZ 取反，
+            # 否则会出现偏航镜像、保持倾斜时角度缓慢回爬。
+            ax = -mx                    # AccX 取反
+            ay = -mz                    # 重力 -> Y 轴，平放得 -1g
+            az = -my                    # AccZ 取反（原 Y 轴）
 
-        gp = mgx                    # RotX = 绕 X
-        gy = mgz                    # RotY = 绕 Z 经取反
-        gr = mgy                    # RotZ = 绕 Y
+            gp = mgx                    # RotX = 绕 X
+            gy = mgz                    # RotY = 绕 Z 经取反
+            gr = mgy                    # RotZ = 绕 Y
 
         # ── 80 字节 payload（偏移与 Cemuhook/PhoneGyro 一致）──
         #   p[0]      slot
@@ -939,7 +956,20 @@ class PhoneReceiver(threading.Thread):
             # 体感关闭时上报「设备水平静止」的标准姿态 (0,0,1g) + 零角速度，
             # 而不是全 0 —— 全 0 会让 Yuzu 认为手柄翻转朝下。
             motion_on = bool(flags & FLAG_MOTION)
-            if motion_on:
+            mt_dsu = bool(flags & FLAG_MT_DSU)
+            if not getattr(self, "_dbg_flags", False):
+                self._dbg_flags = True
+                print(f"[DBG] 首包 flags=0x{flags:02x} ver={ver} "
+                      f"motion_on={motion_on} mt_dsu={mt_dsu} "
+                      f"gyro_raw=({gx},{gy},{gz}) acc_raw=({ax},{ay},{az})",
+                      flush=True)
+            if motion_on and mt_dsu:
+                # 手机端已跑完 DSUController 的整条管线：
+                #   gyro deg/s ×10 | accel g ×1000
+                # 这里只做反量化，绝不能再换算或转向。
+                gxf, gyf, gzf = gx / 10.0, gy / 10.0, gz / 10.0
+                axf, ayf, azf = ax / 1000.0, ay / 1000.0, az / 1000.0
+            elif motion_on:
                 gxf, gyf, gzf = gx / 100.0, gy / 100.0, gz / 100.0
                 axf, ayf, azf = ax / 100.0, ay / 100.0, az / 100.0
             else:
@@ -964,6 +994,7 @@ class PhoneReceiver(threading.Thread):
                 "az": azf,
                 "switch_mode": bool(flags & FLAG_MODE_SWITCH),
                 "motion_enabled": motion_on,
+                "mt_dsu": mt_dsu,
                 "qx": qx, "qy": qy, "qz": qz, "qw": qw,
                 "has_quat": has_quat and motion_on,
             })

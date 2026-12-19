@@ -66,6 +66,15 @@ object Protocol {
     const val FLAG_MODE_SWITCH = 1 shl 0
     /** 1 = 体感数据有效；0 = 体感关闭（传感器字段恒为 0） */
     const val FLAG_MOTION = 1 shl 1
+    /**
+     * 1 = 传感器字段已是 **DSU 约定**的最终值，PC 端必须原样透传。
+     *
+     * 置位时字段语义变为：
+     *   gx/gy/gz  int16，单位 0.1 °/s，顺序 (X, -Z, Y)
+     *   ax/ay/az  int16，单位 0.001 g，顺序 (-X, -Z, +Y)
+     * 未置位时维持旧语义：0.01 rad/s、0.01 m/s²、手机原生轴向。
+     */
+    const val FLAG_MT_DSU = 1 shl 2
 }
 
 /** 一帧完整的输入状态 */
@@ -102,7 +111,11 @@ data class GamepadPacket(
         buf.put(Protocol.VERSION.toByte())
         var flags = 0
         if (switchMode) flags = flags or Protocol.FLAG_MODE_SWITCH
-        if (motionEnabled) flags = flags or Protocol.FLAG_MOTION
+        if (motionEnabled) {
+            flags = flags or Protocol.FLAG_MOTION
+            // 采集端已完成 DSUController 的全部换算，PC 端只需透传
+            flags = flags or Protocol.FLAG_MT_DSU
+        }
         buf.put(flags.toByte())
         buf.putInt(seq)
         buf.putLong(timestampMs)
@@ -115,12 +128,12 @@ data class GamepadPacket(
         buf.put(qAxis(ry))
         // 体感关闭时发送 0，避免 PC 端误判
         val motion = if (motionEnabled) 1f else 0f
-        buf.putShort(qSensor(gx * motion))
-        buf.putShort(qSensor(gy * motion))
-        buf.putShort(qSensor(gz * motion))
-        buf.putShort(qSensor(if (motionEnabled) ax else 0f))
-        buf.putShort(qSensor(if (motionEnabled) ay else 0f))
-        buf.putShort(qSensor(if (motionEnabled) az else 0f))
+        buf.putShort(qGyro(gx * motion))
+        buf.putShort(qGyro(gy * motion))
+        buf.putShort(qGyro(gz * motion))
+        buf.putShort(qAccel(if (motionEnabled) ax else 0f))
+        buf.putShort(qAccel(if (motionEnabled) ay else 0f))
+        buf.putShort(qAccel(if (motionEnabled) az else 0f))
         // 姿态四元数（无体感时发单位四元数）
         if (motionEnabled) {
             buf.putFloat(qx)
@@ -139,6 +152,11 @@ data class GamepadPacket(
     private fun qAxis(v: Float): Byte =
         (v.coerceIn(-1f, 1f) * 127f).toInt().toByte()
 
-    private fun qSensor(v: Float): Short =
-        (v * 100f).toInt().coerceIn(-32768, 32767).toShort()
+    /** 陀螺仪：deg/s × 10 = 0.1 °/s，量程 ±3276 °/s */
+    private fun qGyro(v: Float): Short =
+        (v * 10f).toInt().coerceIn(-32768, 32767).toShort()
+
+    /** 加速度：g × 1000 = 0.001 g，量程 ±32.7 g */
+    private fun qAccel(v: Float): Short =
+        (v * 1000f).toInt().coerceIn(-32768, 32767).toShort()
 }
