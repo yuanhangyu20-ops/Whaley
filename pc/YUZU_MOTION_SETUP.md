@@ -19,7 +19,7 @@
 在电脑上开 PowerShell，粘贴运行：
 
 ```powershell
-cd D:\devkit\wifipad\pc
+cd D:\项目\GitHub项目\projects\wifipad\pc
 python -c "import socket,struct,zlib; H=struct.Struct('<4sHHIII'); h=H.pack(b'DSUC',1001,22,0,0,0x100000); s=socket.socket(2,2); s.settimeout(2); s.sendto(h,('127.0.0.1',26760)); print('DSU OK:', len(s.recvfrom(99)[0]), 'bytes')"
 ```
 
@@ -134,7 +134,7 @@ Xbox 360 Controller for Windows
 用附带的监视器（作为 DSU 客户端连桥接）：
 
 ```powershell
-cd D:\devkit\wifipad\pc
+cd D:\项目\GitHub项目\projects\wifipad\pc
 python motion_viewer.py
 ```
 
@@ -255,7 +255,7 @@ GUID 不匹配 → Yuzu 一直在监听一个不存在的设备。
 ### 修复（一条命令）
 
 ```powershell
-cd D:\devkit\wifipad\pc
+cd D:\项目\GitHub项目\projects\wifipad\pc
 python fix_yuzu_guid.py           # 自动检测并改写 23 处绑定
 ```
 
@@ -417,7 +417,7 @@ player_0_motionright="engine:cemuhookudp,guid:0000000000000000000000007f000001,p
 一键修复（**Yuzu 必须先关闭**，否则退出时会覆盖）：
 
 ```powershell
-cd D:\devkit\wifipad\pc
+cd D:\项目\GitHub项目\projects\wifipad\pc
 python fix_yuzu_motion.py --check     # 先看状态
 python fix_yuzu_motion.py             # 修复
 ```
@@ -525,19 +525,19 @@ DSU 客户端把它当成本帧的真实转速，每帧都积分一次 —— �
 桥接会把所有输出同时写入日志文件：
 
 ```
-D:\devkit\wifipad\pc\bridge.log
+D:\项目\GitHub项目\projects\wifipad\pc\bridge.log
 ```
 
 ### 查看最近状态
 
 ```powershell
-Get-Content D:\devkit\wifipad\pc\bridge.log -Tail 20
+Get-Content D:\项目\GitHub项目\projects\wifipad\pc\bridge.log -Tail 20
 ```
 
 ### 实时盯着看
 
 ```powershell
-Get-Content D:\devkit\wifipad\pc\bridge.log -Tail 10 -Wait
+Get-Content D:\项目\GitHub项目\projects\wifipad\pc\bridge.log -Tail 10 -Wait
 ```
 
 按 `Ctrl+C` 停止。

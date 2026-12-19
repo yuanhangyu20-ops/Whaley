@@ -34,10 +34,10 @@
 sc query ViGEmBus     # 应看到 STATE: 4 RUNNING
 ```
 
-若未安装（换电脑时），安装包在 `D:\devkit\ViGEmBusSetup_x64.msi`：
+若未安装（换电脑时），安装包在 `D:\项目\GitHub项目\toolchain\ViGEmBusSetup_x64.msi`：
 
 ```powershell
-msiexec /i "D:\devkit\ViGEmBusSetup_x64.msi" /qn /norestart
+msiexec /i "D:\项目\GitHub项目\toolchain\ViGEmBusSetup_x64.msi" /qn /norestart
 ```
 
 ### 2. Python 依赖
@@ -62,7 +62,7 @@ pc\
 ## 三、启动桥接
 
 ```powershell
-cd D:\devkit\wifipad\pc
+cd D:\项目\GitHub项目\projects\wifipad\pc
 
 # 先检查环境（可选）
 python Yuzu_Bridge.py --check
