@@ -57,7 +57,7 @@ APP_MAGIC = b"WP"
 APP_VERSION = 3
 
 # 程序版本（GUI 标题与 --version 使用）
-__version__ = "1.5.7"
+__version__ = "1.5.8"
 APP_PACKET_SIZE = APP_PACKET.size
 APP_PACKET_SIZE_V2 = APP_PACKET_V2.size
 
@@ -1557,6 +1557,24 @@ def get_lan_ip() -> str:
         s.close()
 
 
+def get_lan_ip_towards(peer_ip: str) -> str:
+    """取「本机通往 peer_ip 时实际使用的源地址」。
+
+    多网卡 / 开了 VPN / 装了 VMware 虚拟网卡的机器上，get_lan_ip() 拿到的
+    是「默认路由」那块网卡，而手机可能根本不在那条路上——于是海报里抄给
+    手机的 IP 是手机永远连不上的地址，表现就是「发现得到、连上没反应」。
+    UDP connect 不发包，只让内核挑路由，所以这里能精确问出该用哪个地址。
+    """
+    s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    try:
+        s.connect((peer_ip, 9))
+        return s.getsockname()[0]
+    except Exception:
+        return ""
+    finally:
+        s.close()
+
+
 def get_all_lan_ips() -> list:
     """列出所有可能的局域网 IPv4（多网卡时给用户参考）"""
     ips = []
@@ -1597,6 +1615,8 @@ class DiscoveryResponder(threading.Thread):
         self._stop = threading.Event()
         self._sock = None
         self.requests = 0
+        self.last_ip = ""
+        self.last_peer = ""
 
     def run(self):
         try:
@@ -1624,13 +1644,20 @@ class DiscoveryResponder(threading.Thread):
                 continue
 
             self.requests += 1
-            ip = get_lan_ip()
+            # 优先用「回程地址」：这才是手机真正能到达的本机 IP
+            ip = get_lan_ip_towards(addr[0]) or get_lan_ip()
+            if ip.startswith("127."):        # 对端是环回（本机自测），退回默认网卡
+                ip = get_lan_ip()
+            self.last_ip = ip
+            self.last_peer = addr[0]
+            others = [x for x in get_all_lan_ips() if x != ip]
             reply = f"{DISCOVERY_RSP.decode()}|{ip}|{self.data_port}".encode()
             try:
                 sock.sendto(reply, addr)
                 if self.requests <= 5:
-                    print(f"[发现] {addr[0]} 请求连接 → 已告知地址 {ip}:{self.data_port}",
-                          flush=True)
+                    extra = f"（其它网卡: {', '.join(others)}）" if others else ""
+                    print(f"[发现] {addr[0]} 请求连接 → 已告知地址 "
+                          f"{ip}:{self.data_port}{extra}", flush=True)
             except OSError:
                 pass
 
@@ -1721,6 +1748,7 @@ class BridgeService:
 
         self._stop = threading.Event()
         self._pad_thread = None
+        self._local_ips: list = []      # 缓存，snapshot 每 0.5s 调一次，不能现算
         self.error = None
         self.running = False
 
@@ -1755,6 +1783,7 @@ class BridgeService:
         self.discovery = DiscoveryResponder(self.port)
         self.discovery.start()
 
+        self._local_ips = get_all_lan_ips()
         self.running = True
         return True
 
@@ -1816,6 +1845,9 @@ class BridgeService:
             "acc": (s["ax"] / GRAVITY, s["ay"] / GRAVITY, s["az"] / GRAVITY),
             "port": self.port,
             "dsu_port": self.dsu_port,
+            "advertised_ip": (self.discovery.last_ip if self.discovery else ""),
+            "peer_ip": (self.rx._peer[0] if (self.rx and self.rx._peer) else ""),
+            "local_ips": list(self._local_ips),
         }
 
 

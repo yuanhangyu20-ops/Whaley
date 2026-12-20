@@ -91,8 +91,8 @@ class BridgeGUI:
         self.root = tk.Tk()
         self.root.title(title or "鲸小游 · 手柄桥接")
         self.root.configure(bg=BG)
-        self.root.geometry("640x470")
-        self.root.minsize(560, 440)
+        self.root.geometry("640x516")
+        self.root.minsize(560, 486)
         try:
             self.root.tk.call("tk", "scaling", 1.15)
         except Exception:
@@ -181,6 +181,8 @@ class BridgeGUI:
         self.m_motion = self._kpi(grid, 1, 0, "体感")
         self.m_abxy = self._kpi(grid, 1, 1, "ABXY")
         self.m_anchor = self._kpi(grid, 1, 2, "姿态误差")
+        self.m_adv = self._kpi(grid, 2, 0, "告知手机的地址")
+        self.m_peer = self._kpi(grid, 2, 1, "手机 IP")
 
         # ── 事件区（默认一行，可展开） ──
         ev_head = tk.Frame(outer, bg=BG)
@@ -258,12 +260,12 @@ class BridgeGUI:
             self.log_box.pack(fill="both", expand=True, pady=(6, 0),
                               before=self._footer)
             self.expand_btn.configure(text="收起日志")
-            self.root.geometry("640x760")
+            self.root.geometry("640x806")
             self.log_text.see("end")
         else:
             self.log_box.pack_forget()
             self.expand_btn.configure(text="展开日志")
-            self.root.geometry("640x470")
+            self.root.geometry("640x516")
 
     def _open_log(self):
         try:
@@ -388,14 +390,12 @@ class BridgeGUI:
             text="手机 在线" if online else "手机 离线",
             fg=OK_COLOR if online else FG_MUTE)
 
-        # IP:端口
-        try:
-            from Yuzu_Bridge import get_all_lan_ips
-            ips = get_all_lan_ips()
-            self.ip_lbl.configure(
-                text=f"{ips[0]} : {st['port']}" if ips else "(未检测到局域网 IP)")
-        except Exception:
-            pass
+        # IP:端口（用服务启动时缓存的列表；以前每次刷新都现算，
+        # get_all_lan_ips 里带 1 秒 join，界面会周期性卡顿）
+        ips = st.get("local_ips") or []
+        adv = st.get("advertised_ip") or ""
+        self.ip_lbl.configure(
+            text=f"{ips[0]} : {st['port']}" if ips else "(未检测到局域网 IP)")
 
         # 指标
         self.m_mode.configure(text=st.get("mode", "—"))
@@ -412,6 +412,11 @@ class BridgeGUI:
             self.m_anchor.configure(text=f"{st.get('err_deg', 0):.1f}°", fg=FG)
         else:
             self.m_anchor.configure(text="—", fg=FG_MUTE)
+        self.m_adv.configure(
+            text=adv or "—",
+            fg=OK_COLOR if (adv and adv in ips) else (WARN if adv else FG_MUTE))
+        peer = st.get("peer_ip") or "—"
+        self.m_peer.configure(text=peer, fg=FG if peer != "—" else FG_MUTE)
 
     # ─────────────────────────── 托盘 ───────────────────────────
     def _setup_tray(self):

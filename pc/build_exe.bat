@@ -42,6 +42,7 @@ python -m PyInstaller ^
     --add-data "app_icon.png;." ^
     --add-data "app.ico;." ^
     --hidden-import gui ^
+    --hidden-import tray ^
     --exclude-module unittest ^
     --exclude-module pydoc ^
     --clean --noconfirm ^
