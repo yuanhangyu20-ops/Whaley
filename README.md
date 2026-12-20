@@ -508,6 +508,15 @@ DSU 只提供角速度和重力：重力能慢慢修正 pitch/roll，但 **yaw �
 
 ## 更新日志
 
+### 1.5.5
+
+- **退回后台后不再从「最近任务」消失**：原来按返回键走的是 `moveTaskToBack`，
+  在部分 ROM 上会把任务卡片一并清掉；现在改成发送 `ACTION_MAIN / CATEGORY_HOME`
+  回桌面，Activity 只是停止、任务保留在最近任务里
+- **任务状态加固**：`alwaysRetainTaskState="true"`、`excludeFromRecents="false"`、
+  `launchMode="singleTop"`，避免系统回收任务栈后重进变成全新实例
+- 版本号：App 与 PC 桥接同步到 1.5.5（versionCode 11）
+
 ### 1.5.4
 
 - **默认布局避让**：Y 键与 RB 之间留出间距（原来贴在一起）、左摇杆与十字键整体右移，

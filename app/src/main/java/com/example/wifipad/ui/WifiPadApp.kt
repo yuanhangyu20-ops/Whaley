@@ -1,6 +1,7 @@
 package com.example.wifipad.ui
 
 import android.app.Activity
+import android.content.Intent
 import android.os.SystemClock
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -178,7 +179,13 @@ fun WifiPadApp() {
             if (drawerState.isOpen) {
                 scope.launch { drawerState.close() }
             } else {
-                (context as? Activity)?.moveTaskToBack(true)
+                // 回桌面而不是 moveTaskToBack：后者在部分 ROM 上会让任务从
+                // 最近任务列表里消失。这样只把 Activity 停下，任务卡片仍在。
+                val home = Intent(Intent.ACTION_MAIN)
+                    .addCategory(Intent.CATEGORY_HOME)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                runCatching { context.startActivity(home) }
+                    .onFailure { (context as? Activity)?.moveTaskToBack(true) }
             }
         }
 
