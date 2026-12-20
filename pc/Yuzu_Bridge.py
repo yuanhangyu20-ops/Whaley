@@ -57,7 +57,7 @@ APP_MAGIC = b"WP"
 APP_VERSION = 3
 
 # 程序版本（GUI 标题与 --version 使用）
-__version__ = "1.5.6"
+__version__ = "1.5.7"
 APP_PACKET_SIZE = APP_PACKET.size
 APP_PACKET_SIZE_V2 = APP_PACKET_V2.size
 
@@ -1853,26 +1853,48 @@ def warn_already_running() -> None:
 
 
 def focus_existing_window(title: str) -> bool:
-    """找到标题匹配的顶层窗口，恢复并置前。"""
+    """把已经在跑的实例叫到前台。
+
+    窗口可能是「隐藏到托盘」状态（withdraw 后 IsWindowVisible 为假），
+    此时按标题找不到，得靠托盘的消息窗口发一条 WM_TRAY 让它自己 deiconify。
+    """
     try:
-        user32 = ctypes.windll.user32
+        user32 = ctypes.WinDLL("user32", use_last_error=True)
+        user32.FindWindowExW.restype = wintypes.HWND
+        user32.FindWindowExW.argtypes = [
+            wintypes.HWND, wintypes.HWND, wintypes.LPCWSTR, wintypes.LPCWSTR]
+        user32.PostMessageW.argtypes = [
+            wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM]
+
+        def _visible(hwnds: list) -> bool:
+            found = []
+
+            @ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+            def _enum(hwnd, _lparam):
+                buf = ctypes.create_unicode_buffer(256)
+                user32.GetWindowTextW(hwnd, buf, 256)
+                if title in buf.value and user32.IsWindowVisible(hwnd):
+                    found.append(hwnd)
+                return True
+
+            user32.EnumWindows(_enum, 0)
+            hwnds.extend(found)
+            return bool(found)
+
+        # ① 托盘路径：窗口被隐藏时这是唯一入口
+        tray = user32.FindWindowExW(
+            wintypes.HWND(-3), None, "WhaleyTrayWindow", "WhaleyTray")
+        if tray:
+            user32.PostMessageW(tray, 0x8001, 0, 0x0203)   # WM_TRAY + 双击
+            time.sleep(0.45)
+
         found = []
-
-        @ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
-        def _enum(hwnd, _lparam):
-            buf = ctypes.create_unicode_buffer(256)
-            user32.GetWindowTextW(hwnd, buf, 256)
-            if title in buf.value and user32.IsWindowVisible(hwnd):
-                found.append(hwnd)
+        if _visible(found):
+            hwnd = found[0]
+            user32.ShowWindow(hwnd, 9)          # SW_RESTORE
+            user32.SetForegroundWindow(hwnd)
             return True
-
-        user32.EnumWindows(_enum, 0)
-        if not found:
-            return False
-        hwnd = found[0]
-        user32.ShowWindow(hwnd, 9)          # SW_RESTORE
-        user32.SetForegroundWindow(hwnd)
-        return True
+        return False
     except Exception:
         return False
 

@@ -21,6 +21,11 @@ import time
 import tkinter as tk
 from tkinter import messagebox
 
+try:
+    from tray import TrayIcon          # 纯 ctypes 托盘，无第三方依赖
+except Exception:                      # 非 Windows 或打包缺文件时退化
+    TrayIcon = None                    # type: ignore
+
 # 背景 / 前景配色（鲸鱼蓝）
 BG        = "#0F1720"
 CARD_BG   = "#16202B"
@@ -100,6 +105,9 @@ class BridgeGUI:
         self._version = __version__
 
         self._build()
+        self._tray = None
+        self._tray_ok = False
+        self._setup_tray()
         self.root.protocol("WM_DELETE_WINDOW", self._on_close)
         self.root.after(self.REFRESH_MS, self._tick)
         self.root.after(120, self._pump_log)
@@ -226,7 +234,7 @@ class BridgeGUI:
             highlightthickness=0)
         self.toggle_btn.pack(side="left")
 
-        tk.Button(foot, text="隐藏窗口", command=self.root.withdraw,
+        tk.Button(foot, text="隐藏到托盘", command=self._hide_to_tray,
                   font=("Microsoft YaHei UI", 9), bg=CARD_BG, fg=FG_DIM,
                   activebackground=CARD_EDGE, activeforeground=FG,
                   relief="flat", bd=0, padx=14, pady=8, cursor="hand2",
@@ -347,6 +355,7 @@ class BridgeGUI:
             self._refresh()
         except Exception:
             pass
+        self._poll_tray()
         self.root.after(self.REFRESH_MS, self._tick)
 
     def _refresh(self):
@@ -404,12 +413,67 @@ class BridgeGUI:
         else:
             self.m_anchor.configure(text="—", fg=FG_MUTE)
 
+    # ─────────────────────────── 托盘 ───────────────────────────
+    def _setup_tray(self):
+        """建托盘图标；建不起来就不启用「隐藏到托盘」，避免窗口找不回来。"""
+        if TrayIcon is None:
+            return
+        try:
+            tray = TrayIcon(f"鲸小游桥接 r{self._version} · 双击显示面板")
+            self._tray_ok = bool(tray.start())
+            self._tray = tray if self._tray_ok else None
+        except Exception:
+            self._tray = None
+            self._tray_ok = False
+
+    def _poll_tray(self):
+        if self._tray is None:
+            return
+        for _ in range(8):                      # 每次最多处理 8 个事件
+            ev = self._tray.poll()
+            if ev is None:
+                return
+            if ev == "show":
+                self._show_window()
+            elif ev == "exit":
+                self._on_close()
+                return
+
+    def _hide_to_tray(self):
+        if not self._tray_ok:
+            self.root.iconify()                 # 没托盘：退化成最小化，绝不隐身
+            return
+        self.root.withdraw()
+        try:
+            self._tray.notify("鲸小游桥接", "已隐藏到托盘：双击图标恢复，右键可退出。")
+        except Exception:
+            pass
+
+    def _show_window(self):
+        self.root.deiconify()
+        self.root.lift()
+        try:
+            self.root.attributes("-topmost", True)
+            self.root.after(300, lambda: self.root.attributes("-topmost", False))
+        except Exception:
+            pass
+        try:
+            self.root.focus_force()
+        except Exception:
+            pass
+
     # ─────────────────────────── 关闭 ───────────────────────────
     def _on_close(self):
         try:
             self.svc.stop()
         except Exception:
             pass
+        if self._tray is not None:
+            try:
+                self._tray.destroy()
+            except Exception:
+                pass
+            self._tray = None
         self.root.destroy()
 
     def run(self):

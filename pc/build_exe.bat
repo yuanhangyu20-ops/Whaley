@@ -40,6 +40,7 @@ python -m PyInstaller ^
     --version-file "version_info.txt" ^
     --add-binary "ViGEmClient.dll;." ^
     --add-data "app_icon.png;." ^
+    --add-data "app.ico;." ^
     --hidden-import gui ^
     --exclude-module unittest ^
     --exclude-module pydoc ^
