@@ -73,12 +73,17 @@ import com.example.wifipad.ui.components.KeyBox
 import com.example.wifipad.ui.components.PadKey
 import com.example.wifipad.ui.components.XboxGamepad
 import com.example.wifipad.ui.theme.WifiPadTheme
+import android.widget.Toast
+import androidx.compose.runtime.mutableLongStateOf
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.util.concurrent.atomic.AtomicInteger
+
+/** 横屏防误触：两次返回手势的间隔上限（毫秒）。 */
+private const val BACK_EXIT_WINDOW_MS = 2000L
 
 @Composable
 fun WifiPadApp() {
@@ -175,17 +180,27 @@ fun WifiPadApp() {
         HideSystemBars()
 
         // ── 返回键处理：抽屉打开时关闭抽屉；否则最小化而非退出 ──
+        // 横屏防误触：和 vivo 原生一样，第一次返回只给提示，第二次才真的退出。
+        // 退出走 CATEGORY_HOME 而不是 moveTaskToBack，任务卡片才会留在最近任务里。
+        var lastBackAt by remember { mutableLongStateOf(0L) }
         androidx.activity.compose.BackHandler(enabled = true) {
             if (drawerState.isOpen) {
+                lastBackAt = 0L
                 scope.launch { drawerState.close() }
             } else {
-                // 回桌面而不是 moveTaskToBack：后者在部分 ROM 上会让任务从
-                // 最近任务列表里消失。这样只把 Activity 停下，任务卡片仍在。
-                val home = Intent(Intent.ACTION_MAIN)
-                    .addCategory(Intent.CATEGORY_HOME)
-                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                runCatching { context.startActivity(home) }
-                    .onFailure { (context as? Activity)?.moveTaskToBack(true) }
+                val now = SystemClock.uptimeMillis()
+                val withinWindow = lastBackAt != 0L && now - lastBackAt in 1..BACK_EXIT_WINDOW_MS
+                if (withinWindow) {
+                    lastBackAt = 0L
+                    val home = Intent(Intent.ACTION_MAIN)
+                        .addCategory(Intent.CATEGORY_HOME)
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    runCatching { context.startActivity(home) }
+                        .onFailure { (context as? Activity)?.moveTaskToBack(true) }
+                } else {
+                    lastBackAt = now
+                    Toast.makeText(context, "再滑动一次退出", Toast.LENGTH_SHORT).show()
+                }
             }
         }
 
